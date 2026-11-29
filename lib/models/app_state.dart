@@ -43,6 +43,7 @@ part 'app_state/staff_requests.dart';
 part 'app_state/supervisor_cards.dart';
 part 'app_state/class_schedules.dart';
 part 'app_state/manual_attendance.dart';
+part 'app_state/guided_tour.dart';
 
 /// Why something can't be sent to the Head, worded for the Supervisor.
 class SendToHeadProblem implements Exception {
@@ -167,6 +168,17 @@ class AppState extends ChangeNotifier {
 
   User? currentUser;
   String activeTab = 'dashboard';
+
+  /// Whether the first-time tour is showing, and whether it has opened by
+  /// itself this sign-in (it never does twice, so a save that fails can't
+  /// bring it back). See guided_tour.dart.
+  bool tourOpen = false;
+  bool _tourAutoStarted = false;
+
+  /// How long [finishTour] waits for the write before it stops waiting.
+  /// Offline, Firestore keeps the write and sends it later, so a slow answer
+  /// isn't a failure. (A field so a test needn't wait.)
+  static Duration tourSaveTimeout = const Duration(seconds: 15);
   bool _isDataSeeded = false;
   Future<void>? _dataSeedFuture;
   FirestoreService? _firestoreService;
@@ -2109,7 +2121,12 @@ class AppState extends ChangeNotifier {
     var idReserved = false;
     try {
       _firestoreService ??= FirestoreService();
-      await _saveUserProfile(user.copyWith(id: authUser.uid));
+      await _saveUserProfile(
+        user.copyWith(
+          id: authUser.uid,
+          createdAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
       profileSaved = true;
       if (studentIdKey != null) {
         idReserved = await _firestoreService!.claimStudentId(
@@ -2254,6 +2271,9 @@ class AppState extends ChangeNotifier {
     _syncedStudentIds = null;
     _clockOutRemindersHandled.clear();
     _archiveNoticesSent.clear();
+    // The tour is about one person's role: a sign-out or a role change ends it.
+    tourOpen = false;
+    _tourAutoStarted = false;
   }
 
   // ─── Navigation ────────────────────────────────────
@@ -7327,7 +7347,10 @@ class AppState extends ChangeNotifier {
         app: secondaryApp,
       ).createUserWithEmailAndPassword(email: user.email, password: password);
       final authUser = credential.user!;
-      final createdUser = user.copyWith(id: authUser.uid);
+      final createdUser = user.copyWith(
+        id: authUser.uid,
+        createdAt: DateTime.now().toUtc().toIso8601String(),
+      );
       try {
         await _saveUserProfile(createdUser);
       } catch (_) {
@@ -7374,13 +7397,11 @@ class AppState extends ChangeNotifier {
     User user, {
     ({String? studentId})? opened,
   }) async {
-    // The edit dialog's copy may be older than the person's own choice of
-    // email notifications, which only they may change (the rules): carry
-    // the latest one along rather than their old one.
+    // The edit dialog's copy may be older than the person's own choices
+    // (email notifications, the first-time tour), which only they may change:
+    // carry the latest ones along rather than their old ones.
     final latest = users.where((u) => u.id == user.id).firstOrNull;
-    var toSave = latest == null
-        ? user
-        : user.withEmailNotifications(latest.emailNotifications);
+    var toSave = latest == null ? user : user.carrySelfOwned(latest);
     if (latest != null) {
       final changedByAdmin =
           AppState.studentIdKey(user.studentId) !=

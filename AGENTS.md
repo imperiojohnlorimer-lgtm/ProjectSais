@@ -55,6 +55,7 @@ DTR/Accomplishment Reports, rehiring, documents and payroll.
 | `lib/services/*_document_service.dart` | Word (.docx) generation from templates. |
 | `lib/screens/app_shell.dart` | Staff shell: sidebar items per role (`_navItems`, `roles:`), `_buildBody` maps tab ids to screens. |
 | `lib/screens/student_portal/` | The Student role's portal. |
+| `lib/tour/` | The first-time tour (spotlight and pointing bubbles): steps per role, the overlay, the host that wraps each shell. See "First-time tour". |
 | `lib/navigation/app_router.dart` | Web addresses: a page's address is its sidebar label slugged (`Sent to Head` → `/sent-to-head`). |
 | `lib/screens/**` | Screens by area (`accounts/` holds most of the Head's pages). |
 | `lib/widgets/` | Shared widgets (`HeroBanner`, `UserAvatar`, `showConfirmDialog`, …). |
@@ -410,6 +411,37 @@ app) the rows are typed and the Head checks them against the file.
 - The **DTR** Class Schedule table syncs from the version in effect at the
   end of the report's month (or today), so older months keep their
   classes; time in/out defaults come only from work rules, never classes.
+
+### First-time tour
+
+A spotlight tour (dimmed page, a cut-out around the real button, a bubble
+with Back / Next / Skip) opens by itself once for a **new** account and again
+from any Help button.
+
+- **Who gets it:** `User.createdAt` (stamped at registration and in
+  `createManagedUser`) with no `User.tourDoneAt` (`User.tourDue`). Older
+  profiles have neither, so they are not nagged; they can still open it.
+  Written by `AppState.finishTour` with a field-level `updateUserFields`,
+  never a whole-profile save. Both fields must survive every place a `User`
+  is rebuilt (`copyWith`, `toJson`, `carrySelfOwned`, which
+  `updateManagedUser` uses to keep the person's latest copy).
+- **Where it opens:** `TourHost` wraps the whole `Scaffold` of both shells
+  (so it covers the drawer and bottom bar) and starts it after a frame once
+  `AppState.tourShouldStart` (first screen loaded, online, on the landing
+  page, once per sign-in). The tour never changes page.
+- **What it points at:** `TourTarget(id: …, child: …)` registers its
+  `BuildContext` in the host's `TourTargetRegistry` (contexts, not
+  GlobalKeys: two pages can be mounted at once while one fades out). Ids are
+  in `TourIds`. A step whose target is missing falls back to a centred
+  bubble. On a phone the staff sidebar is a drawer that isn't built, so those
+  roles get one step that points at the menu button; the drawer has "Take the
+  tour", and a Profile page has the same button (`TakeTourButton`).
+- **Adding or changing a step:** edit `tourStepsFor` (`tour_steps.dart`);
+  `test/tour_test.dart` checks that every target of every role exists on a
+  phone and on a computer.
+- Rules: `createdAt` and `tourDoneAt` are short text or absent
+  (`validTourStamps`). Nothing stops someone else writing them: they guard
+  nothing.
 
 ### Skills
 

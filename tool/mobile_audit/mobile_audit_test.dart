@@ -26,6 +26,7 @@ import 'package:projectsais/screens/student_portal/student_portal_shell.dart';
 import 'package:projectsais/services/in_memory_schedule_repository.dart';
 import 'package:projectsais/services/schedule_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
+import 'package:projectsais/tour/tour_steps.dart';
 
 import 'seed.dart';
 
@@ -270,6 +271,38 @@ void main() {
         },
       );
     });
+  }
+
+  // The first-time tour, each step of it, over the landing page.
+  for (final role in [
+    'Admin',
+    'Head',
+    'Supervisor',
+    'Student Assistant',
+    'Student',
+  ]) {
+    final count = tourStepsFor(role, isPhone: true).length;
+    for (var step = 0; step < count; step++) {
+      testWidgets('$role: tour step ${step + 1}', (tester) async {
+        await _audit(
+          tester,
+          name: '$role tour ${step + 1}',
+          state: () => seededState(role)
+            ..activeTab = role == 'Student' ? 'home' : 'dashboard'
+            ..tourOpen = true,
+          home: role == 'Student'
+              ? const StudentPortalShell()
+              : const AppShell(),
+          then: (tester) async {
+            for (var i = 0; i < step; i++) {
+              await tester.tap(find.byKey(const Key('tour-next')));
+              await tester.pump(const Duration(milliseconds: 100));
+              await tester.pump(const Duration(milliseconds: 100));
+            }
+          },
+        );
+      });
+    }
   }
 
   for (final page in StudentPortalShell.pages) {

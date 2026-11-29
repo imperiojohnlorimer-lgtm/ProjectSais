@@ -526,6 +526,20 @@ class User {
   bool get isStudentIdVerified =>
       (studentId ?? '').trim().isNotEmpty && studentIdVerifiedAt != null;
 
+  /// When this profile was made (an ISO time in UTC): at registration, or
+  /// when the Admin created the account. Null on accounts made before SAIS
+  /// kept it, which is how the first-time tour tells a new account from an
+  /// old one.
+  final String? createdAt;
+
+  /// When this person finished or skipped the first-time tour (an ISO time
+  /// in UTC). Null until they do. Only the person themselves sets it.
+  final String? tourDoneAt;
+
+  /// Whether the first-time tour should open by itself: the account is new
+  /// and its person hasn't seen the tour yet.
+  bool get tourDue => createdAt != null && tourDoneAt == null;
+
   /// Email notifications are on unless the person turned them off.
   bool get emailsOn => emailNotifications != false;
 
@@ -533,7 +547,22 @@ class User {
   /// [copyWith] can't set a field back to null. An Admin's or Head's edit of
   /// someone else's profile uses it to carry the person's latest choice
   /// along, which only they may change.
-  User withEmailNotifications(bool? value) => User(
+  User withEmailNotifications(bool? value) =>
+      _selfOwned(emailNotifications: value, tourDoneAt: tourDoneAt);
+
+  /// This profile with the choices only the person themselves may change
+  /// (email notifications, the tour) taken from [latest], their newest copy.
+  /// An Admin's or Head's edit starts from a dialog's older copy and must
+  /// not put back what the person changed meanwhile.
+  User carrySelfOwned(User latest) => _selfOwned(
+    emailNotifications: latest.emailNotifications,
+    tourDoneAt: latest.tourDoneAt,
+  );
+
+  User _selfOwned({
+    required bool? emailNotifications,
+    required String? tourDoneAt,
+  }) => User(
     id: id,
     name: name,
     firstName: firstName,
@@ -558,9 +587,11 @@ class User {
     consentAt: consentAt,
     consentVersion: consentVersion,
     requestedRole: requestedRole,
-    emailNotifications: value,
+    emailNotifications: emailNotifications,
     studentIdVerifiedAt: studentIdVerifiedAt,
     studentIdVerifiedBy: studentIdVerifiedBy,
+    createdAt: createdAt,
+    tourDoneAt: tourDoneAt,
   );
 
   User({
@@ -591,6 +622,8 @@ class User {
     this.emailNotifications,
     this.studentIdVerifiedAt,
     this.studentIdVerifiedBy,
+    this.createdAt,
+    this.tourDoneAt,
   });
 
   User copyWith({
@@ -612,6 +645,9 @@ class User {
     String? acceptedAt,
     bool? isDeleted,
     bool? emailNotifications,
+    String? tourDoneAt,
+    // Stamped when the profile is made; kept as it was after that.
+    String? createdAt,
     bool clearRequestedRole = false,
     // Empty these (null above means "keep them").
     bool clearPhone = false,
@@ -655,6 +691,8 @@ class User {
     studentIdVerifiedBy: clearStudentIdVerification
         ? null
         : studentIdVerifiedBy ?? this.studentIdVerifiedBy,
+    createdAt: createdAt ?? this.createdAt,
+    tourDoneAt: tourDoneAt ?? this.tourDoneAt,
   );
 
   factory User.fromJson(Map<String, dynamic> json) => User(
@@ -689,6 +727,8 @@ class User {
         : null,
     studentIdVerifiedAt: json['studentIdVerifiedAt']?.toString(),
     studentIdVerifiedBy: json['studentIdVerifiedBy']?.toString(),
+    createdAt: json['createdAt']?.toString(),
+    tourDoneAt: json['tourDoneAt']?.toString(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -728,6 +768,9 @@ class User {
     // it was.
     if (studentIdVerifiedAt != null) 'studentIdVerifiedAt': studentIdVerifiedAt,
     if (studentIdVerifiedBy != null) 'studentIdVerifiedBy': studentIdVerifiedBy,
+    // Left off until they exist, so an older profile saves as it was.
+    if (createdAt != null) 'createdAt': createdAt,
+    if (tourDoneAt != null) 'tourDoneAt': tourDoneAt,
   };
 
   /// Whether the name has been split into parts. Older accounts have only

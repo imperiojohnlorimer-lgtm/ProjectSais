@@ -10,6 +10,7 @@ import '../../widgets/application_status.dart';
 import '../../widgets/avatar_editor.dart';
 import '../../widgets/shared_widgets.dart';
 import '../../widgets/profile_widgets.dart';
+import '../../tour/take_tour_button.dart';
 
 class SpProfileScreen extends StatefulWidget {
   const SpProfileScreen({super.key});
@@ -358,6 +359,8 @@ class _SpProfileScreenState extends State<SpProfileScreen> {
           _skillsSection(user, state),
           const SizedBox(height: 12),
           _googleAccountButton(state),
+          const SizedBox(height: 8),
+          const TakeTourButton(),
         ],
       ),
     );

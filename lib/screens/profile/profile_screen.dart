@@ -12,6 +12,7 @@ import '../../widgets/application_form_actions.dart';
 import '../../widgets/avatar_editor.dart';
 import '../../widgets/shared_widgets.dart';
 import '../../widgets/profile_widgets.dart';
+import '../../tour/take_tour_button.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -531,6 +532,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 12),
           _googleAccountButton(state),
+          const SizedBox(height: 8),
+          const TakeTourButton(),
         ],
       ),
     );

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../tour/tour_steps.dart';
+import '../tour/tour_targets.dart';
 
 /// Shared building blocks for the four role dashboards.
 ///
@@ -167,7 +169,9 @@ class DashboardStatRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final metrics = DashboardMetrics.of(context);
-    return LayoutBuilder(
+    return TourTarget(
+      id: TourIds.stats,
+      child: LayoutBuilder(
       builder: (context, constraints) {
         // Fewer tiles than columns share the row instead of leaving a gap.
         final columns = tiles.length < metrics.statColumns
@@ -195,6 +199,7 @@ class DashboardStatRow extends StatelessWidget {
           ],
         );
       },
+      ),
     );
   }
 }

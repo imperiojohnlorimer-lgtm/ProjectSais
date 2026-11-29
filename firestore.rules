@@ -217,6 +217,15 @@ service cloud.firestore {
       return pref == null || pref is bool;
     }
 
+    // When the profile was made, and when its person finished the first-time
+    // tour: short text, or absent (older accounts have neither).
+    function validTourStamps(data) {
+      let made = data.get('createdAt', null);
+      let seen = data.get('tourDoneAt', null);
+      return (made == null || (made is string && made.size() <= 40))
+        && (seen == null || (seen is string && seen.size() <= 40));
+    }
+
     // A person registering themselves must have accepted it.
     function acceptedNotice(data) {
       return data.get('consentAt', null) is string
@@ -262,6 +271,7 @@ service cloud.firestore {
             == request.auth.token.email.lower()
           && acceptedNotice(request.resource.data)
           && validEmailPref(request.resource.data)
+          && validTourStamps(request.resource.data)
         );
 
       // Role/status changes (Accounts screen) stay Admin-only, with three
@@ -312,6 +322,7 @@ service cloud.firestore {
           && unchanged('courseProgram')
           && sameOr('deleted', false)
           && validEmailPref(request.resource.data)
+          && validTourStamps(request.resource.data)
         )
         // A Head decides a staff sign-up: approving gives the role it asked
         // for and activates it, declining only marks it. Nothing else about

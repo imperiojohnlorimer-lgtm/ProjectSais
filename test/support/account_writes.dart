@@ -41,6 +41,7 @@ mixin AccountWrites on FirestoreService {
       department: fields['department'] as String?,
       saId: fields['saId'] as String?,
       acceptedAt: fields['acceptedAt'] as String?,
+      tourDoneAt: fields['tourDoneAt'] as String?,
       skills: (fields['skills'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),

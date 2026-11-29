@@ -4,6 +4,9 @@ import '../../models/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/load_problem_banner.dart';
 import '../../widgets/offline_banner.dart';
+import '../../tour/tour_host.dart';
+import '../../tour/tour_steps.dart';
+import '../../tour/tour_targets.dart';
 import '../../widgets/shared_widgets.dart';
 import 'announcements_screen.dart';
 import 'sp_notifications_screen.dart';
@@ -124,7 +127,7 @@ class _StudentPortalShellState extends State<StudentPortalShell> {
     final isMobile = screenWidth < 900;
     final isCompact = screenWidth < 480;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: AppTheme.slate50,
       body: Row(
         children: [
@@ -290,6 +293,14 @@ class _StudentPortalShellState extends State<StudentPortalShell> {
                                   ),
                               ],
                             ),
+                            TourTarget(
+                              id: TourIds.help,
+                              child: IconButton(
+                                icon: const Icon(Icons.help_outline_rounded, color: AppTheme.slate600),
+                                onPressed: state.startTour,
+                                tooltip: 'Take the tour',
+                              ),
+                            ),
                             Tooltip(
                               message: 'View Profile',
                               child: GestureDetector(
@@ -344,7 +355,7 @@ class _StudentPortalShellState extends State<StudentPortalShell> {
                 children: _navItems.map((item) {
                   final isActive = _tabId == item.id;
                   return Expanded(
-                    child: TapTarget(
+                    child: TourTarget(id: TourIds.nav(item.id), child: TapTarget(
                       label: item.id == 'notifications' && unread > 0 ? '${item.label}, $unread unread' : item.label,
                       selected: isActive,
                       onTap: () => setState(() => _go(item.id)),
@@ -389,7 +400,7 @@ class _StudentPortalShellState extends State<StudentPortalShell> {
                           ],
                         ),
                       ),
-                    ),
+                    )),
                   );
                 }).toList(),
               ),
@@ -397,6 +408,8 @@ class _StudentPortalShellState extends State<StudentPortalShell> {
           )
         : null,
     );
+    // The tour covers the bottom bar too, so it wraps the whole Scaffold.
+    return TourHost(child: scaffold);
   }
 }
 
@@ -458,7 +471,7 @@ class _Sidebar extends StatelessWidget {
                   final isActive = activeTab == item.id;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: TapTarget(
+                    child: TourTarget(id: TourIds.nav(item.id), child: TapTarget(
                       label: item.id == 'notifications' && unread > 0 ? '${item.label}, $unread unread' : item.label,
                       selected: isActive,
                       onTap: () => onTabChange(item.id),
@@ -507,7 +520,7 @@ class _Sidebar extends StatelessWidget {
                           ],
                         ),
                       ),
-                    ),
+                    )),
                   );
                 }).toList(),
               ),

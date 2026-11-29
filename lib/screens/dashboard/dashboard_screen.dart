@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../theme/app_theme.dart';
+import '../../tour/tour_steps.dart';
+import '../../tour/tour_targets.dart';
 import '../../widgets/dashboard_widgets.dart';
 import '../../widgets/shared_widgets.dart';
 
@@ -182,7 +184,7 @@ class _StudentAssistantDashboard extends StatelessWidget {
       title: 'Welcome back, ${name.split(' ').first}',
       subtitle: 'Here\'s a quick look at your activity',
       // Duty status lives in the Today card, so there's no "On duty" tile.
-      lead: const _TodayCard(),
+      lead: const TourTarget(id: TourIds.today, child: _TodayCard()),
       stats: [
         DashboardStatTile(
           label: 'My total hours',

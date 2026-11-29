@@ -841,6 +841,49 @@ test('an account that has none cannot give itself one', async () => {
   await assertFails(updateDoc(doc(as('stu'), 'users', 'stu'), { consentAt: '2026-10-26T00:00:00.000Z' }));
 });
 
+// ── the first-time tour (createdAt, tourDoneAt) ──
+
+test('a new account may carry the moment it was made', async () => {
+  await assertSucceeds(
+    setDoc(doc(as('fresh'), 'users', 'fresh'), newAccount({ createdAt: '2026-11-30T01:02:03.000Z' })),
+  );
+});
+
+test('the moment a profile was made must be short text', async () => {
+  await assertFails(setDoc(doc(as('fresh'), 'users', 'fresh'), newAccount({ createdAt: 12345 })));
+  await assertFails(
+    setDoc(doc(as('fresh'), 'users', 'fresh'), newAccount({ createdAt: 'x'.repeat(80) })),
+  );
+});
+
+test('a person marks their own tour as seen', async () => {
+  const db = as('fresh');
+  await assertSucceeds(
+    setDoc(doc(db, 'users', 'fresh'), newAccount({ createdAt: '2026-11-30T01:02:03.000Z' })),
+  );
+  await assertSucceeds(
+    updateDoc(doc(db, 'users', 'fresh'), { tourDoneAt: '2026-11-30T01:05:00.000Z' }),
+  );
+});
+
+test('the tour stamp must be short text', async () => {
+  const db = as('sa');
+  for (const bad of [12345, true, ['x'], 'x'.repeat(80)]) {
+    await assertFails(updateDoc(doc(db, 'users', 'sa'), { tourDoneAt: bad }));
+  }
+});
+
+test('an Admin edit of a profile that holds the tour stamps still saves', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), 'users', 'sa'), {
+      createdAt: '2026-11-30T01:02:03.000Z',
+      tourDoneAt: '2026-11-30T01:05:00.000Z',
+    });
+  });
+  await assertSucceeds(updateDoc(doc(as('admin'), 'users', 'sa'), { department: 'Education' }));
+  await assertSucceeds(updateDoc(doc(as('sa'), 'users', 'sa'), { phone: '0917 123 4567' }));
+});
+
 // ── a Student Assistant's own payroll check ──
 
 test('a Student Assistant reads their own payroll check, nobody else\'s', async () => {

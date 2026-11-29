@@ -40,6 +40,9 @@ import '../widgets/backup_health_banner.dart';
 import '../widgets/staff_request_banner.dart';
 import '../widgets/load_problem_banner.dart';
 import '../widgets/offline_banner.dart';
+import '../tour/tour_host.dart';
+import '../tour/tour_steps.dart';
+import '../tour/tour_targets.dart';
 import './supervisor/sv_announcements_screen.dart';
 import './supervisor/performance_evaluation_screen.dart';
 import './supervisor/dtr_accomplishment_report_screen.dart';
@@ -827,7 +830,7 @@ class _AppShellState extends State<AppShell> {
     final showNotificationBell =
         role == 'Head' || role == 'Student Assistant' || role == 'Supervisor';
 
-    return Scaffold(
+    final scaffold = Scaffold(
       key: _scaffoldKey,
       backgroundColor: AppTheme.slate50,
       drawer: isMobile
@@ -865,7 +868,7 @@ class _AppShellState extends State<AppShell> {
                       ? Row(
                           children: [
                             // Hamburger
-                            GestureDetector(
+                            TourTarget(id: TourIds.menu, child: GestureDetector(
                               onTap: () =>
                                   _scaffoldKey.currentState?.openDrawer(),
                               child: Container(
@@ -888,7 +891,7 @@ class _AppShellState extends State<AppShell> {
                                   size: 18,
                                 ),
                               ),
-                            ),
+                            )),
                             const SizedBox(width: 12),
                             // Title. On a phone the year sits under the page
                             // name, so the name gets the whole width; a long
@@ -950,7 +953,7 @@ class _AppShellState extends State<AppShell> {
                             ),
                             // Notification bell (Head, SA + Supervisor)
                             if (showNotificationBell)
-                              Stack(
+                              TourTarget(id: TourIds.bell, child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
                                   GestureDetector(
@@ -983,7 +986,7 @@ class _AppShellState extends State<AppShell> {
                                       ),
                                     ),
                                 ],
-                              ),
+                              )),
                             if (showNotificationBell) const SizedBox(width: 6),
                             // Avatar / profile
                             Tooltip(
@@ -1071,7 +1074,7 @@ class _AppShellState extends State<AppShell> {
                             ),
                             const SizedBox(width: 24),
                             if (showNotificationBell)
-                              Stack(
+                              TourTarget(id: TourIds.bell, child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
                                   IconButton(
@@ -1096,7 +1099,18 @@ class _AppShellState extends State<AppShell> {
                                       ),
                                     ),
                                 ],
+                              )),
+                            TourTarget(
+                              id: TourIds.help,
+                              child: IconButton(
+                                icon: const Icon(
+                                  Icons.help_outline_rounded,
+                                  color: AppTheme.slate600,
+                                ),
+                                onPressed: state.startTour,
+                                tooltip: 'Take the tour',
                               ),
+                            ),
                             IconButton(
                               icon: UserAvatar(
                                 avatarUrl: state.currentUser?.avatar,
@@ -1154,6 +1168,8 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
     );
+    // The tour covers the drawer too, so it wraps the whole Scaffold.
+    return TourHost(child: scaffold);
   }
 }
 
@@ -1235,7 +1251,7 @@ class _Sidebar extends StatelessWidget {
                   final isActive = activeTab == item.id;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: TapTarget(
+                    child: TourTarget(id: TourIds.nav(item.id), child: TapTarget(
                       label: _navLabel(
                         item.label,
                         item.id,
@@ -1327,7 +1343,7 @@ class _Sidebar extends StatelessWidget {
                           ],
                         ),
                       ),
-                    ),
+                    )),
                   );
                 }).toList(),
               ),
@@ -1681,6 +1697,55 @@ class _Drawer extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+
+          // The tour again (it points at the menu button, so the drawer shuts).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: Material(
+              color: AppTheme.maroon.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  Navigator.pop(context);
+                  state.startTour();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 12,
+                    horizontal: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppTheme.maroon.withValues(alpha: 0.2),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.help_outline_rounded,
+                        size: 17,
+                        color: AppTheme.maroon,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Take the tour',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.maroon,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
 
