@@ -8,6 +8,7 @@ import 'package:projectsais/models/models.dart';
 import 'package:projectsais/screens/accounts/applicant_screening_screen.dart';
 import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
+import 'support/open_cards.dart';
 
 /// A Firestore whose writes wait for the test, then fail. The test makes
 /// [gate] itself, so it lives in the test's own clock.
@@ -144,6 +145,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openApplicationCards(tester);
   }
 
   Future<void> tapVisible(WidgetTester tester, Finder finder) async {

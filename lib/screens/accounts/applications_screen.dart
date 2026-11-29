@@ -1460,6 +1460,12 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
   bool generatingContract = false;
   bool generatingEndorsement = false;
 
+  /// Cards start closed (name, status and date only), so a long list
+  /// isn't a wall of details; the Head opens the one they're working on.
+  bool _open = false;
+
+  void _toggle() => setState(() => _open = !_open);
+
   /// 'approve', 'reject', 'screen' or 'unscreen' while that change is
   /// saving.
   String? _deciding;
@@ -1569,310 +1575,332 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget.selectable) ...[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: Checkbox(
-                            value: widget.selected,
-                            activeColor: AppTheme.maroon,
-                            onChanged: widget.onSelected == null
-                                ? null
-                                : (value) => widget.onSelected!(value ?? false),
+                  InkWell(
+                    onTap: _toggle,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget.selectable) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: Checkbox(
+                              value: widget.selected,
+                              activeColor: AppTheme.maroon,
+                              onChanged: widget.onSelected == null
+                                  ? null
+                                  : (value) =>
+                                        widget.onSelected!(value ?? false),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      // Avatar
-                      UserAvatar(
-                        avatarUrl: applicant?.avatar,
-                        initials:
-                            applicant?.initials ??
-                            (app.applicantName.isNotEmpty
-                                ? app.applicantName[0].toUpperCase()
-                                : '?'),
-                        size: 56,
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              app.applicantName,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.slate900,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              appliedFor,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AppTheme.slate600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Applied ${app.appliedAt}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.slate500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusBg,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          app.status,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: statusColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _skillMatchSection(),
-                  const SizedBox(height: 16),
-                  if (app.skills.isNotEmpty ||
-                      applicant != null ||
-                      screening != null ||
-                      app.remarks?.isNotEmpty == true) ...[
-                    const Text(
-                      'APPLICATION DETAILS',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.slate500,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (app.skills.isNotEmpty) ...[
-                      const Text(
-                        'Skills / Qualifications',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.slate700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: app.skills
-                            .map(
-                              (skill) => Chip(
-                                label: Text(skill),
-                                labelStyle: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.maroon,
-                                ),
-                                backgroundColor: AppTheme.maroon50,
-                                side: BorderSide(
-                                  color: AppTheme.maroon.withValues(alpha: 0.2),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ],
-                    if (applicant != null) ...[
-                      if (app.skills.isNotEmpty) const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 20,
-                        runSpacing: 6,
-                        children: [
-                          if (applicant.email.isNotEmpty)
-                            _applicationDetail('Email', applicant.email),
-                          if (applicant.phone?.isNotEmpty == true)
-                            _applicationDetail('Phone', applicant.phone!),
-                          if (applicant.department?.isNotEmpty == true)
-                            _applicationDetail(
-                              'Department',
-                              applicant.department!,
-                            ),
-                          if (applicant.campus?.isNotEmpty == true)
-                            _applicationDetail('Campus', applicant.campus!),
-                          if (app.isApproved)
-                            _applicationDetail(
-                              'Office',
-                              offices.isEmpty
-                                  ? 'Not placed yet'
-                                  : offices.map((o) => o.name).join(', '),
-                            ),
-                          if (app.isApproved &&
-                              philippineDayText(applicant.acceptedAt) != null)
-                            _applicationDetail(
-                              'Accepted',
-                              philippineDayText(applicant.acceptedAt)!,
-                            ),
+                          const SizedBox(width: 4),
                         ],
-                      ),
-                    ],
-                    if (screening != null) ...[
-                      const SizedBox(height: 8),
-                      _applicationDetail(
-                        'Screening score',
-                        '${screening.averageScore.toStringAsFixed(1)}/5 · '
-                            '${screening.recommendation}',
-                      ),
-                    ],
-                    if (app.remarks?.isNotEmpty == true) ...[
-                      const SizedBox(height: 8),
-                      _applicationDetail('Remarks', app.remarks!),
-                    ],
-                    const SizedBox(height: 16),
-                  ],
-                  // The Student ID next to the photo of the school ID, to
-                  // check one against the other before screening.
-                  _studentIdSection(applicant),
-                  const SizedBox(height: 16),
-                  // The filled official Application Form (.docx), ready to view
-                  // or download.
-                  if (app.applicationFormDoc != null ||
-                      app.applicationForm != null) ...[
-                    _applicationFormSection(),
-                    const SizedBox(height: 16),
-                  ],
-                  // The class schedule: the classes read from the file,
-                  // to compare with it. They become the student's schedule
-                  // when the application is approved.
-                  if (app.classSchedule != null) ...[
-                    _ClassScheduleSection(schedule: app.classSchedule!),
-                    const SizedBox(height: 16),
-                  ],
-                  // Documents
-                  if (_otherDocuments.isNotEmpty) ...[
-                    const Text(
-                      'SUBMITTED DOCUMENTS',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.slate500,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    ..._otherDocuments.asMap().entries.map((e) {
-                      final index = e.key;
-                      final doc = e.value;
-                      return Padding(
-                        padding: EdgeInsets.only(
-                          bottom: index < _otherDocuments.length - 1
-                              ? 10
-                              : 0,
+                        // Avatar
+                        UserAvatar(
+                          avatarUrl: applicant?.avatar,
+                          initials:
+                              applicant?.initials ??
+                              (app.applicantName.isNotEmpty
+                                  ? app.applicantName[0].toUpperCase()
+                                  : '?'),
+                          size: 56,
                         ),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: AppTheme.emerald500,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(
-                                Icons.check_circle,
-                                color: AppTheme.emerald500,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // What it was uploaded as, so a wrong
-                                    // file is easy to spot.
-                                    if (doc.requirementName.trim().isNotEmpty)
-                                      Text(
-                                        RequirementSpec.parse(
-                                          doc.requirementName,
-                                        ).label,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.slate500,
-                                        ),
-                                      ),
-                                    Text(
-                                      doc.fileName,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppTheme.slate900,
-                                      ),
-                                    ),
-                                    if (doc.fileSize != null)
-                                      Text(
-                                        '${doc.fileSize!.toStringAsFixed(2)} MB',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppTheme.slate500,
-                                        ),
-                                      ),
-                                  ],
+                              Text(
+                                app.applicantName,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.slate900,
                                 ),
                               ),
-                              ElevatedButton.icon(
-                                onPressed: _canOpen(doc)
-                                    ? () => _openDocument(doc)
-                                    : null,
-                                icon: const Icon(
-                                  Icons.visibility_outlined,
-                                  size: 13,
+                              const SizedBox(height: 4),
+                              Text(
+                                appliedFor,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppTheme.slate600,
                                 ),
-                                label: Text(
-                                  _canOpen(doc) ? 'Preview' : 'Unavailable',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.emerald500,
-                                  foregroundColor: Colors.white,
-                                  disabledBackgroundColor: AppTheme.slate200,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  elevation: 0,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Applied ${app.appliedAt}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.slate500,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      );
-                    }),
-                    const SizedBox(height: 16),
-                  ],
-                  // Full width, so the buttons sit at the right.
-                  SizedBox(
-                    width: double.infinity,
-                    child: _actions(context, offices, screening != null),
+                        const SizedBox(width: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusBg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            app.status,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          onPressed: _toggle,
+                          tooltip: _open ? 'Hide details' : 'Show details',
+                          visualDensity: VisualDensity.compact,
+                          icon: AnimatedRotation(
+                            turns: _open ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            child: const Icon(
+                              Icons.expand_more_rounded,
+                              color: AppTheme.slate500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  if (_open) ...[
+                    const SizedBox(height: 16),
+                    _skillMatchSection(),
+                    const SizedBox(height: 16),
+                    if (app.skills.isNotEmpty ||
+                        applicant != null ||
+                        screening != null ||
+                        app.remarks?.isNotEmpty == true) ...[
+                      const Text(
+                        'APPLICATION DETAILS',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.slate500,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      if (app.skills.isNotEmpty) ...[
+                        const Text(
+                          'Skills / Qualifications',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.slate700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: app.skills
+                              .map(
+                                (skill) => Chip(
+                                  label: Text(skill),
+                                  labelStyle: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.maroon,
+                                  ),
+                                  backgroundColor: AppTheme.maroon50,
+                                  side: BorderSide(
+                                    color: AppTheme.maroon.withValues(
+                                      alpha: 0.2,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                      if (applicant != null) ...[
+                        if (app.skills.isNotEmpty) const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 20,
+                          runSpacing: 6,
+                          children: [
+                            if (applicant.email.isNotEmpty)
+                              _applicationDetail('Email', applicant.email),
+                            if (applicant.phone?.isNotEmpty == true)
+                              _applicationDetail('Phone', applicant.phone!),
+                            if (applicant.department?.isNotEmpty == true)
+                              _applicationDetail(
+                                'Department',
+                                applicant.department!,
+                              ),
+                            if (applicant.campus?.isNotEmpty == true)
+                              _applicationDetail('Campus', applicant.campus!),
+                            if (app.isApproved)
+                              _applicationDetail(
+                                'Office',
+                                offices.isEmpty
+                                    ? 'Not placed yet'
+                                    : offices.map((o) => o.name).join(', '),
+                              ),
+                            if (app.isApproved &&
+                                philippineDayText(applicant.acceptedAt) != null)
+                              _applicationDetail(
+                                'Accepted',
+                                philippineDayText(applicant.acceptedAt)!,
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (screening != null) ...[
+                        const SizedBox(height: 8),
+                        _applicationDetail(
+                          'Screening score',
+                          '${screening.averageScore.toStringAsFixed(1)}/5 · '
+                              '${screening.recommendation}',
+                        ),
+                      ],
+                      if (app.remarks?.isNotEmpty == true) ...[
+                        const SizedBox(height: 8),
+                        _applicationDetail('Remarks', app.remarks!),
+                      ],
+                      const SizedBox(height: 16),
+                    ],
+                    // The Student ID next to the photo of the school ID, to
+                    // check one against the other before screening.
+                    _studentIdSection(applicant),
+                    const SizedBox(height: 16),
+                    // The filled official Application Form (.docx), ready to view
+                    // or download.
+                    if (app.applicationFormDoc != null ||
+                        app.applicationForm != null) ...[
+                      _applicationFormSection(),
+                      const SizedBox(height: 16),
+                    ],
+                    // The class schedule: the classes read from the file,
+                    // to compare with it. They become the student's schedule
+                    // when the application is approved.
+                    if (app.classSchedule != null) ...[
+                      _ClassScheduleSection(schedule: app.classSchedule!),
+                      const SizedBox(height: 16),
+                    ],
+                    // Documents
+                    if (_otherDocuments.isNotEmpty) ...[
+                      const Text(
+                        'SUBMITTED DOCUMENTS',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.slate500,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ..._otherDocuments.asMap().entries.map((e) {
+                        final index = e.key;
+                        final doc = e.value;
+                        return Padding(
+                          padding: EdgeInsets.only(
+                            bottom: index < _otherDocuments.length - 1 ? 10 : 0,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppTheme.emerald500,
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.check_circle,
+                                  color: AppTheme.emerald500,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      // What it was uploaded as, so a wrong
+                                      // file is easy to spot.
+                                      if (doc.requirementName.trim().isNotEmpty)
+                                        Text(
+                                          RequirementSpec.parse(
+                                            doc.requirementName,
+                                          ).label,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.slate500,
+                                          ),
+                                        ),
+                                      Text(
+                                        doc.fileName,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppTheme.slate900,
+                                        ),
+                                      ),
+                                      if (doc.fileSize != null)
+                                        Text(
+                                          '${doc.fileSize!.toStringAsFixed(2)} MB',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppTheme.slate500,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                ElevatedButton.icon(
+                                  onPressed: _canOpen(doc)
+                                      ? () => _openDocument(doc)
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.visibility_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    _canOpen(doc) ? 'Preview' : 'Unavailable',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.emerald500,
+                                    foregroundColor: Colors.white,
+                                    disabledBackgroundColor: AppTheme.slate200,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    elevation: 0,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 16),
+                    ],
+                    // Full width, so the buttons sit at the right.
+                    SizedBox(
+                      width: double.infinity,
+                      child: _actions(context, offices, screening != null),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2056,11 +2084,7 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
         children: [
           const Row(
             children: [
-              Icon(
-                Icons.assignment_outlined,
-                size: 14,
-                color: AppTheme.maroon,
-              ),
+              Icon(Icons.assignment_outlined, size: 14, color: AppTheme.maroon),
               SizedBox(width: 6),
               Expanded(
                 child: Text(

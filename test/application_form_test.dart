@@ -20,6 +20,7 @@ import 'package:projectsais/utils/schedule_reader/schedule_reader.dart';
 import 'package:projectsais/widgets/application_form_dialog.dart';
 
 import 'support/account_writes.dart';
+import 'support/open_cards.dart';
 
 class _Store extends FirestoreService with AccountWrites {
   final applications = <String, Application>{};
@@ -348,6 +349,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openApplicationCards(tester);
     }
 
     testWidgets('Apply card shows requirements and interview notice', (

@@ -10,6 +10,7 @@ import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
 
 import 'support/account_writes.dart';
+import 'support/open_cards.dart';
 
 /// Keeps the writes the application flow makes instead of sending them.
 class _Store extends FirestoreService with AccountWrites {
@@ -435,6 +436,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openApplicationCards(tester);
     }
 
     testWidgets('a student sees one way to apply and no office requests', (

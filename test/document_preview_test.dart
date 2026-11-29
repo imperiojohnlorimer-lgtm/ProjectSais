@@ -11,6 +11,7 @@ import 'package:projectsais/screens/accounts/applicant_screening_screen.dart';
 import 'package:projectsais/services/supabase_storage_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
 import 'package:projectsais/widgets/document_preview.dart';
+import 'support/open_cards.dart';
 
 // A real 1x1 PNG.
 final _png = base64Decode(
@@ -276,6 +277,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openApplicationCards(tester);
     }
 
     testWidgets('each document has Preview, not Download, and it opens the '
