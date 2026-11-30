@@ -834,6 +834,25 @@ void main() {
       );
     });
 
+    // TC-S08.1: the week-before banner has Preview, which opens this year.
+    testWidgets('the week-before banner has Preview, which opens the year', (
+      tester,
+    ) async {
+      final state = AppState(firestoreService: _ArchiveFirestore())
+        ..currentUser = _head
+        ..academicYearEnd = _day(6);
+      await pumpShell(tester, state);
+
+      expect(
+        find.textContaining('AY 2026-2027 ends in 6 days'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Preview'));
+      await tester.pumpAndSettle();
+      expect(state.activeTab, AppState.academicYearTab);
+      expect(state.academicYearShown, '2026-2027');
+    });
+
     testWidgets('carry a banner while a year waits, which opens its page', (
       tester,
     ) async {
@@ -947,6 +966,43 @@ void main() {
       expect(state.academicYearShown, '2026-2027');
       expect(state.academicYearOpenedFrom, 'admin_notifications');
       expect(state.myNotifications.single.isRead, isTrue);
+    });
+
+    // TC-S08.1: the week-before notice opens the year it is about.
+    testWidgets('open the year from its Ending Soon notice', (tester) async {
+      tester.view.physicalSize = const Size(600, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final state = AppState(firestoreService: _ArchiveFirestore())
+        ..currentUser = _head
+        ..academicYearEnd = _day(6)
+        ..notifications = [
+          AppNotification(
+            id: 'ay_ending_2026-2027_head1',
+            userId: 'head1',
+            title: 'Academic Year Ending Soon',
+            message: 'AY 2026-2027 ends soon.',
+            type: 'academic_year',
+            createdAt: 'Oct 4, 2026',
+            academicYear: '2026-2027',
+          ),
+        ];
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: const MaterialApp(
+            home: Scaffold(body: AdminNotificationsScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      state.setTab('admin_notifications');
+      await tester.tap(find.text('Academic Year Ending Soon'));
+      await tester.pumpAndSettle();
+
+      expect(state.activeTab, AppState.academicYearTab);
+      expect(state.academicYearShown, '2026-2027');
     });
   });
 }

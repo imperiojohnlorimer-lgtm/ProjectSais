@@ -439,6 +439,44 @@ void main() {
         expect(fake.added.map((n) => n['userId']), ['sa1']);
       });
 
+      // TC-067: each student assistant is told the hours and the amount.
+      test('the release notice carries the hours and the amount', () async {
+        final one = PayrollRecord(
+          id: PayrollRecord.idFor('sa1', '2026-09-01', '2026-09-30'),
+          studentId: 'sa1',
+          studentName: 'Ana Reyes',
+          office: '',
+          periodStart: '2026-09-01',
+          periodEnd: '2026-09-30',
+          periodLabel: 'September 2026',
+          monthlyBreakdown: const [
+            PayrollMonthBreakdown(
+              month: 9,
+              year: 2026,
+              hoursWorked: 32,
+              payableHours: 32,
+            ),
+          ],
+          dtrVerified: true,
+          reportVerified: true,
+          status: 'Approved',
+        );
+        state.payrollRecords = [one];
+        fake.payroll[one.id] = one.toJson();
+
+        final (count, total) = await state.releasePayroll([one]);
+
+        expect(count, 1);
+        expect(total, 800);
+        final notice = fake.added.single;
+        expect(notice['userId'], 'sa1');
+        expect(notice['title'], 'Payout Released');
+        expect(
+          notice['message'],
+          'Your pay for September 2026 (32.0 hrs · ₱800.00) has been released.',
+        );
+      });
+
       test('a record already released is not paid or told a second time', () async {
         final one = approved('sa1');
         state.payrollRecords = [one];

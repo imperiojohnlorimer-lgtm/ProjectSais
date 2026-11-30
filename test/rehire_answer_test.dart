@@ -534,6 +534,23 @@ void main() {
       },
     );
 
+    // TC-S03: once the term starts the decision is in effect, no Apply now.
+    testWidgets('a decision in effect says so and offers no Apply now', (
+      tester,
+    ) async {
+      final state = _state(_Store(), _head)
+        ..rehireRecords = [_record().copyWith(applied: true)];
+      await _pump(tester, state, const RehiringScreen());
+      expect(find.text('In effect'), findsOneWidget);
+      expect(find.text('Apply now'), findsNothing);
+
+      // Still waiting for its term: Apply now is offered instead.
+      state.rehireRecords = [_record()];
+      await _pump(tester, state, const RehiringScreen());
+      expect(find.text('In effect'), findsNothing);
+      expect(find.text('Apply now'), findsOneWidget);
+    });
+
     test('the spreadsheet has a column for the answer', () {
       final rows = rehiringCsvRows(
         [_sa],

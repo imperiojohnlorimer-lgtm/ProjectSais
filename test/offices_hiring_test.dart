@@ -179,6 +179,30 @@ void main() {
       expect(find.text('Registrar'), findsOneWidget);
     });
 
+    // TC-028.2: applying after the hiring call's last day.
+    testWidgets('say when applications closed, with no Apply Now, after the '
+        'last day', (tester) async {
+      state.announcements = [
+        Announcement(
+          id: 'call1',
+          title: 'Student Assistant Hiring',
+          body: 'Apply to be a Student Assistant.',
+          postedBy: 'Helen Head',
+          postedAt: '10/1/2026',
+          requirements: const ['Resume::pdf'],
+          deadline: 'Jan 5, 2020',
+        ),
+      ];
+
+      await pump(tester, const Size(390, 900));
+
+      expect(
+        find.textContaining('Applications closed on Jan 5, 2020.'),
+        findsWidgets,
+      );
+      expect(find.text('Apply Now'), findsNothing);
+    });
+
     testWidgets('cap skills at four and fold offices past four', (
       tester,
     ) async {
