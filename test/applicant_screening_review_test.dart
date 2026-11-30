@@ -5,6 +5,7 @@ import 'package:projectsais/models/app_state.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/screens/accounts/applicant_screening_screen.dart';
 import 'package:projectsais/theme/app_theme.dart';
+import 'support/open_cards.dart';
 
 final _head = User(
   id: 'h1',
@@ -130,6 +131,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // The application cards start closed.
+    await openApplicationCards(tester);
   }
 
   Future<void> review(WidgetTester tester, int card) async {
@@ -180,7 +183,7 @@ void main() {
   ) async {
     await pumpScreening(tester);
     await review(tester, 0);
-    final back = find.text('Back to Applicants');
+    final back = find.text('Back to Applications');
     await tester.ensureVisible(back);
     await tester.pumpAndSettle();
     await tester.tap(back);

@@ -141,6 +141,14 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
     final apps = state.currentApplications;
     String count(bool Function(Application) test) =>
         '${apps.where(test).length}';
+    final needsAction = apps
+        .where(
+          (a) =>
+              a.status == Application.pending ||
+              a.status == Application.forScreening ||
+              a.status == Application.waitlisted,
+        )
+        .length;
     final query = _search.trim().toLowerCase();
     final records = query.isEmpty
         ? state.screeningRecords
@@ -210,10 +218,12 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  // The number is what still needs the Head; approved ones
+                  // stay on the page (Approved filter) but are not counted.
                   _tab(
-                    'Applicants',
+                    'Applications',
                     'queue',
-                    apps.length,
+                    needsAction == 0 ? null : needsAction,
                     Icons.person_add_alt_1_outlined,
                   ),
                   const SizedBox(width: 8),
@@ -1002,7 +1012,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
                   const SizedBox(height: 4),
                   TextButton(
                     onPressed: () => setState(() => view = 'queue'),
-                    child: const Text('Back to Applicants'),
+                    child: const Text('Back to Applications'),
                   ),
                 ],
               )
@@ -1011,7 +1021,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
                 children: [
                   TextButton(
                     onPressed: () => setState(() => view = 'queue'),
-                    child: const Text('Back to Applicants'),
+                    child: const Text('Back to Applications'),
                   ),
                   const SizedBox(width: 4),
                   _outlineAction(
@@ -2390,7 +2400,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
       activeApplication != null && !activeApplication!.isApproved;
 
   /// Whether the Head has checked [app]'s Student ID against the school ID
-  /// photo, by its live copy (the check is made on the Applicants tab).
+  /// photo, by its live copy (the check is made on the Applications tab).
   bool _studentIdChecked(Application app) =>
       context
           .read<AppState>()
@@ -2403,7 +2413,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
   /// Says why a decision has to wait for the Student ID check.
   void _sayCheckFirst(Application app) => _say(
     'Check ${app.applicantName}\'s Student ID against their school ID photo '
-    'first ("Student ID checked" on their card in Applicants).',
+    'first ("Student ID checked" on their card in Applications).',
   );
 
   /// Asks before a save that decides the application; true when none does.

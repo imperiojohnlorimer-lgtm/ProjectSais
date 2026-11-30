@@ -18,6 +18,7 @@ import 'package:projectsais/theme/app_theme.dart';
 import 'package:projectsais/utils/schedule_reader/schedule_reader.dart';
 
 import 'support/account_writes.dart';
+import 'support/open_cards.dart';
 
 class _Store extends FirestoreService with AccountWrites {
   final applications = <String, Application>{};
@@ -845,6 +846,7 @@ void main() {
         const ApplicantScreeningScreen(),
         const Size(1440, 1400),
       );
+      await openApplicationCards(tester);
 
       expect(find.text('Not checked yet'), findsOneWidget);
       expect(find.text('Check the Student ID first'), findsOneWidget);

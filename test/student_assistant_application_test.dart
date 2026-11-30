@@ -607,6 +607,36 @@ void main() {
       );
     });
 
+    testWidgets('the Applications tab counts only what needs the Head', (
+      tester,
+    ) async {
+      state
+        ..currentUser = _head
+        ..users = [_head, _student, _student2]
+        ..applications = [
+          _application(_student, status: Application.approved),
+          _application(_student2, status: Application.approved),
+        ];
+
+      await pump(
+        tester,
+        const ApplicantScreeningScreen(),
+        const Size(1440, 1400),
+      );
+      // Everyone is approved: nothing waits, so no number.
+      expect(find.text('Applications'), findsOneWidget);
+      expect(find.textContaining('Applications ('), findsNothing);
+
+      state.applications = [
+        _application(_student, status: Application.pending),
+        _application(_student2, status: Application.approved),
+      ];
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Applications (1)'), findsOneWidget);
+    });
+
     testWidgets('ticks and filters survive a visit to the records', (
       tester,
     ) async {
@@ -628,7 +658,7 @@ void main() {
 
       await tester.tap(find.text('Screening Records (0)'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Applicants (2)'));
+      await tester.tap(find.text('Applications (2)'));
       await tester.pumpAndSettle();
 
       expect(find.text('Send 1 to Screening'), findsOneWidget);
@@ -835,8 +865,7 @@ void main() {
         ..currentUser = _student
         ..users = [_student]
         ..skills = [
-          for (var i = 1; i <= 15; i++)
-            i == 15 ? 'Graphic Design' : 'Skill $i',
+          for (var i = 1; i <= 15; i++) i == 15 ? 'Graphic Design' : 'Skill $i',
         ]
         ..announcements = [_call()];
 
