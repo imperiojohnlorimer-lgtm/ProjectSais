@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:provider/provider.dart';
 import 'package:projectsais/models/app_state.dart';
 import 'package:projectsais/models/models.dart';
+import 'package:projectsais/models/rehire_answer.dart';
 import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/widgets/shared_widgets.dart';
 
@@ -118,6 +119,9 @@ class _LoadStore extends FirestoreService {
   @override
   Future<List<RehireRecord>> getAllRehireRecords() =>
       _read('rehire', rehireDecisions);
+  @override
+  Future<List<RehireAnswer>> getAllRehireAnswers() =>
+      _read('rehireAnswers', <RehireAnswer>[]);
   @override
   Future<void> setRehireRecord(RehireRecord record) async {
     await _read('setRehire', null);
@@ -240,6 +244,7 @@ const _jobInputs = [
   'skills',
   'students',
   'rehire',
+  'rehireAnswers',
 ];
 
 /// What the Head's live queries deliver: not read again at sign-in.
@@ -592,6 +597,7 @@ void main() {
       'documents',
       'forwards',
       'rehire',
+      'rehireAnswers',
       'offices',
       'programs',
       'skills',

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import '../models/models.dart';
+import '../models/rehire_answer.dart';
 import '../utils/file_names.dart';
 import '../models/schedule_event.dart';
 import '../models/supervisor_card.dart';
@@ -2148,6 +2149,30 @@ class FirestoreService {
   Future<void> setRehireRecord(RehireRecord record) async {
     await _rehireRecords.doc(record.id).set(record.toJson());
   }
+
+  // What each Student Assistant said about continuing next term. Written by
+  // the student, read by the Head (see RehireAnswer).
+  CollectionReference get _rehireAnswers => _db.collection('rehireAnswers');
+
+  Future<List<RehireAnswer>> getAllRehireAnswers() async {
+    final snap = await _rehireAnswers.get();
+    return snap.docs
+        .map(
+          (d) => RehireAnswer.fromJson({
+            ...(d.data() as Map<String, dynamic>),
+            'id': d.id,
+          }),
+        )
+        .toList();
+  }
+
+  /// Saves [answer] (creating it, or replacing the student's earlier one for
+  /// the same term), stamped with the server's time.
+  Future<void> setRehireAnswer(RehireAnswer answer) =>
+      _rehireAnswers.doc(answer.id).set({
+        ...answer.toNewJson(),
+        'answeredAt': FieldValue.serverTimestamp(),
+      });
 
   // Applications
   CollectionReference get _applications => _db.collection('applications');

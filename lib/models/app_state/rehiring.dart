@@ -81,6 +81,101 @@ extension AppStateRehiring on AppState {
       )
       .firstOrNull;
 
+  /// What [userId] said about continuing in the given term, if anything.
+  RehireAnswer? rehireAnswerFor(
+    String userId,
+    String termYear,
+    String termSemester,
+  ) => rehireAnswers
+      .where(
+        (a) =>
+            a.studentId == userId &&
+            a.academicYear == termYear &&
+            a.semester == termSemester,
+      )
+      .firstOrNull;
+
+  /// The signed-in Student Assistant's answer for the upcoming term (the one
+  /// the Rehiring page opens on), if they gave one.
+  RehireAnswer? get myRehireAnswer {
+    final me = currentUser;
+    if (me == null) return null;
+    final term = defaultRehireTerm;
+    return rehireAnswerFor(me.id, term.academicYear, term.semester);
+  }
+
+  /// Saves the signed-in Student Assistant's answer to "do you want to
+  /// continue next term?" and, when it is new or different from their last
+  /// one, tells the Head. Returns a problem to show, or null when saved.
+  Future<String?> answerRehireQuestion({
+    required bool wantsToContinue,
+    String note = '',
+  }) async {
+    final user = currentUser;
+    if (user == null || user.role != 'Student Assistant') {
+      return 'Only a Student Assistant can answer this.';
+    }
+    if (_savingRehireAnswer) return 'Your answer is already being saved.';
+    final cleanNote = note.trim();
+    if (cleanNote.length > RehireAnswer.maxNoteLength) {
+      return 'Keep the note under ${RehireAnswer.maxNoteLength} characters.';
+    }
+    final term = defaultRehireTerm;
+    final termLabel = RehireRecord.termLabelFor(
+      term.academicYear,
+      term.semester,
+    );
+    // Read before saving: a live query can deliver the new answer before the
+    // save returns, and the change would then go unnoticed.
+    final before = rehireAnswerFor(user.id, term.academicYear, term.semester);
+    final answer = RehireAnswer(
+      id: RehireAnswer.idFor(user.id, term.academicYear, term.semester),
+      studentId: user.id,
+      studentName: user.name,
+      academicYear: term.academicYear,
+      semester: term.semester,
+      wantsToContinue: wantsToContinue,
+      note: cleanNote,
+    );
+    _savingRehireAnswer = true;
+    try {
+      _firestoreService ??= FirestoreService();
+      try {
+        await _firestoreService!.setRehireAnswer(answer);
+      } catch (error) {
+        debugPrint('Failed to save the rehire answer: $error');
+        return "Your answer couldn't be saved. Please try again.";
+      }
+      // One copy only: the live query may have added it already.
+      rehireAnswers = [
+        answer,
+        ...rehireAnswers.where((a) => a.id != answer.id),
+      ];
+      if (before == null || before.wantsToContinue != wantsToContinue) {
+        for (final headId in await _headIds()) {
+          _addNotification(
+            AppNotification(
+              id: '',
+              userId: headId,
+              title: 'Rehire Answer',
+              message: wantsToContinue
+                  ? '${user.name} wants to continue as a Student Assistant '
+                        'for $termLabel.'
+                  : "${user.name} doesn't want to continue as a Student "
+                        'Assistant for $termLabel.',
+              type: 'rehire',
+              createdAt: _formattedToday(),
+            ),
+          );
+        }
+      }
+      _notify();
+      return null;
+    } finally {
+      _savingRehireAnswer = false;
+    }
+  }
+
   /// Everyone the Head decides on for a term: all current Student
   /// Assistants, plus anyone already decided on for that term — a student
   /// who wasn't rehired is a Student again, but their decision should stay
@@ -115,8 +210,17 @@ extension AppStateRehiring on AppState {
     String? officeId,
     String remarks = '',
   }) async {
+    final answer = rehireAnswerFor(user.id, termYear, termSemester);
+    final declinedByStudent = answer?.declined == true;
     Office? office;
     if (rehire) {
+      // First, before anything is changed: a refused rehire must not cost
+      // the student their contract.
+      if (declinedByStudent) {
+        return '${user.name} said they do not want to continue for '
+            '${RehireRecord.termLabelFor(termYear, termSemester)}. Choose '
+            "Don't rehire, or ask them to change their answer.";
+      }
       office = offices.where((o) => o.id == officeId).firstOrNull;
       if (office == null) return 'Choose the office they will be rehired to.';
       if (!office.assistantIds.contains(user.id) &&
@@ -164,6 +268,7 @@ extension AppStateRehiring on AppState {
       decidedById: currentUser?.id ?? '',
       decidedByName: currentUser?.name ?? '',
       decidedAt: DateTime.now().toIso8601String(),
+      studentDeclined: !rehire && declinedByStudent,
     );
 
     try {
@@ -207,11 +312,17 @@ extension AppStateRehiring on AppState {
         userId: user.id,
         title: rehire
             ? 'Rehired as Student Assistant'
+            : record.studentDeclined
+            ? 'Your Decision Was Recorded'
             : 'Student Assistantship Not Renewed',
         message: rehire
             ? 'You have been rehired as a Student Assistant for '
                   '${record.termLabel}$officeLabel.'
                   '${record.hasContract ? ' Your new Contract of Appointment has been prepared.' : ''}'
+            : record.studentDeclined
+            ? 'As you asked, you will not continue as a Student Assistant '
+                  'for ${record.termLabel}. Thank you for your service; you '
+                  'can apply again later.'
             : 'Your Student Assistant appointment will not be renewed for '
                   '${record.termLabel}.'
                   '${record.remarks.isNotEmpty ? ' Remarks: ${record.remarks}' : ''}',
@@ -368,6 +479,20 @@ extension AppStateRehiring on AppState {
       if (!confirmedDeleted) return;
     } else {
       if (record.isRehired) {
+        // They said no after being rehired on paper: leave the decision
+        // waiting (not applied) for the Head to change.
+        final answer = rehireAnswerFor(
+          user.id,
+          record.academicYear,
+          record.semester,
+        );
+        if (answer?.declined == true) {
+          throw StateError(
+            '${user.name} does not want to continue for ${record.termLabel}. '
+            "Change the decision to Don't rehire, or ask them to change "
+            'their answer.',
+          );
+        }
         if (user.role == 'Student') {
           final problem = await changeUserRole(
             user.id,

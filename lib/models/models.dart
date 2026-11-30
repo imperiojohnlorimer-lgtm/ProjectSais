@@ -2596,6 +2596,10 @@ class RehireRecord {
   final String? contractStoragePath;
   final String? contractDownloadUrl;
 
+  /// The Head recorded "Not rehired" because the student said they don't
+  /// want to continue (see RehireAnswer).
+  final bool studentDeclined;
+
   const RehireRecord({
     required this.id,
     required this.studentId,
@@ -2621,6 +2625,7 @@ class RehireRecord {
     this.contractFileName,
     this.contractStoragePath,
     this.contractDownloadUrl,
+    this.studentDeclined = false,
   });
 
   bool get isRehired => decision == rehired;
@@ -2733,6 +2738,7 @@ class RehireRecord {
     contractFileName: json['contractFileName']?.toString(),
     contractStoragePath: json['contractStoragePath']?.toString(),
     contractDownloadUrl: json['contractDownloadUrl']?.toString(),
+    studentDeclined: json['studentDeclined'] == true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -2759,6 +2765,7 @@ class RehireRecord {
     'contractFileName': contractFileName,
     'contractStoragePath': contractStoragePath,
     'contractDownloadUrl': contractDownloadUrl,
+    'studentDeclined': studentDeclined ? true : null,
   }..removeWhere((_, v) => v == null);
 
   RehireRecord copyWith({
@@ -2793,6 +2800,7 @@ class RehireRecord {
     contractFileName: contractFileName ?? this.contractFileName,
     contractStoragePath: contractStoragePath ?? this.contractStoragePath,
     contractDownloadUrl: contractDownloadUrl ?? this.contractDownloadUrl,
+    studentDeclined: studentDeclined,
   );
 }
 

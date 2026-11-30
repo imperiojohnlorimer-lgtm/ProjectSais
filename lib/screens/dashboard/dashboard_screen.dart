@@ -9,6 +9,7 @@ import '../../theme/app_theme.dart';
 import '../../tour/tour_steps.dart';
 import '../../tour/tour_targets.dart';
 import '../../widgets/dashboard_widgets.dart';
+import '../../widgets/next_term_card.dart';
 import '../../widgets/shared_widgets.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -207,6 +208,7 @@ class _StudentAssistantDashboard extends StatelessWidget {
       sections: [
         const _MyOfficeCard(),
         const _MyPayCard(),
+        const NextTermCard(),
         const SizedBox(height: 18),
         DashboardSectionCard(
           title: 'My Tasks',

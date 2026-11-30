@@ -25,6 +25,7 @@ import 'backup_info.dart';
 import 'models.dart';
 import 'program_batch.dart';
 import 'recurring_schedule.dart';
+import 'rehire_answer.dart';
 import 'supervisor_card.dart';
 import 'task_duty.dart';
 import 'task_template.dart';
@@ -468,6 +469,11 @@ class AppState extends ChangeNotifier {
   List<Report> reports = [];
   List<Evaluation> evaluations = [];
   List<RehireRecord> rehireRecords = [];
+
+  /// What Student Assistants said about continuing next term: all of them
+  /// for the Head, only the signed-in student's own otherwise.
+  List<RehireAnswer> rehireAnswers = [];
+  bool _savingRehireAnswer = false;
   List<HeadForward> headForwards = [];
   List<PayrollRecord> payrollRecords = [];
   // Until the first snapshot arrives, the preview can't tell who's already
@@ -1037,6 +1043,8 @@ class AppState extends ChangeNotifier {
             isLoaded('Users') &&
             isLoaded('Students') &&
             isLoaded('Offices') &&
+            // A student who said no must be known before a decision is applied.
+            isLoaded('Rehire answers') &&
             !hasLoadProblem) {
           _applyDueRehireDecisions().then((_) {
             if (!_loadIsStale(generation)) notifyListeners();
@@ -1121,8 +1129,14 @@ class AppState extends ChangeNotifier {
     }
 
     // A Student Assistant reads only their own pay: the payouts made to
-    // them and the Head's check of their requirements (firestore.rules).
+    // them and the Head's check of their requirements (firestore.rules), and
+    // their own answers about continuing next term.
     if (role == 'Student Assistant') {
+      listen(
+        'My rehire answers',
+        fs.whereStream('rehireAnswers', 'studentId', user.id),
+        (list) => rehireAnswers = list.map(RehireAnswer.fromJson).toList(),
+      );
       listen(
         'My payroll',
         fs.whereStream('payrollRecords', 'studentId', user.id),
@@ -1183,6 +1197,11 @@ class AppState extends ChangeNotifier {
         'Rehire records',
         fs.collectionStream('rehireRecords'),
         (list) => rehireRecords = list.map(RehireRecord.fromJson).toList(),
+      );
+      listen(
+        'Rehire answers',
+        fs.collectionStream('rehireAnswers'),
+        (list) => rehireAnswers = list.map(RehireAnswer.fromJson).toList(),
       );
       listen('Screening records', fs.collectionStream('screeningRecords'), (
         list,
@@ -2251,6 +2270,7 @@ class AppState extends ChangeNotifier {
     reports = [];
     evaluations = [];
     rehireRecords = [];
+    rehireAnswers = [];
     headForwards = [];
     payrollRecords = [];
     payrollRecordsLoaded = false;
@@ -2434,6 +2454,7 @@ class AppState extends ChangeNotifier {
       final skillsRead = _fetch(() => service.getAllSkills());
       final studentsRead = _fetch(() => service.getAllStudents());
       final rehireRead = _fetch(() => service.getAllRehireRecords());
+      final rehireAnswersRead = _fetch(() => service.getAllRehireAnswers());
       await Future.wait<Object?>([
         usersRead,
         settingsRead,
@@ -2444,6 +2465,7 @@ class AppState extends ChangeNotifier {
         skillsRead,
         studentsRead,
         rehireRead,
+        rehireAnswersRead,
       ]);
       if (overtaken()) return;
 
@@ -2495,12 +2517,21 @@ class AppState extends ChangeNotifier {
       // are put into effect now — only a Head may change the roster records
       // involved, so this runs in the Head's session.
       final rehireAnswer = await rehireRead;
+      // What students said about continuing: a decision to rehire isn't put
+      // into effect for one who said no. If this read failed the decisions
+      // wait for the next start rather than run without knowing.
+      final rehireAnswersAnswer = await rehireAnswersRead;
+      if (rehireAnswersAnswer.ok) rehireAnswers = rehireAnswersAnswer.data;
       try {
         if (!rehireAnswer.ok) throw rehireAnswer.error!;
         rehireRecords = rehireAnswer.data;
-        if (!isOffline && usersAnswer.ok && studentsAnswer.ok && officesAnswer.ok) {
-        await _applyDueRehireDecisions();
-      }
+        if (!isOffline &&
+            usersAnswer.ok &&
+            studentsAnswer.ok &&
+            officesAnswer.ok &&
+            rehireAnswersAnswer.ok) {
+          await _applyDueRehireDecisions();
+        }
       } catch (_) {
         if (overtaken()) return;
         rehireRecords = [];
@@ -5492,6 +5523,8 @@ class AppState extends ChangeNotifier {
       ('attendance', 'Student Assistant') => 'attendance',
       // A returned or missing DTR is sent again from there.
       ('payroll_requirement', 'Supervisor') => 'dtr_accomplishment_report',
+      // A student's answer about continuing next term: the Rehiring page.
+      ('rehire', 'Head') => 'rehiring',
       // Class schedules: the Head decides on Schedule Requests; the others
       // see the schedule on the Calendar.
       ('schedule', 'Head') => 'schedule_requests',

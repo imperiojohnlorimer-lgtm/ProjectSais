@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
+import '../../models/rehire_answer.dart';
 import '../../services/supabase_storage_service.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
@@ -14,22 +15,76 @@ import '../../widgets/shared_widgets.dart';
 
 typedef _Term = ({String academicYear, String semester});
 
+/// The remarks the Head's dialog starts with when the student said they
+/// don't want to continue (the Head can change them).
+@visibleForTesting
+const declinedByStudentRemarks = 'Declined by the student';
+
+/// What the student said about continuing, in words, for the lists.
+String _answerWords(RehireAnswer? answer) => answer == null
+    ? 'No answer yet'
+    : answer.wantsToContinue
+    ? 'Wants to continue'
+    : "Doesn't want to continue";
+
+/// The student's answer as one line, with their note under it.
+Widget _studentAnswerLine(RehireAnswer answer) {
+  final color = answer.wantsToContinue ? AppTheme.emerald500 : AppTheme.red500;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Icon(
+            answer.wantsToContinue
+                ? Icons.check_circle_rounded
+                : Icons.cancel_rounded,
+            size: 15,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'The student says: ${_answerWords(answer).toLowerCase()}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+      if (answer.note.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(left: 21, top: 2),
+          child: Text(
+            'Note: ${answer.note}',
+            style: const TextStyle(fontSize: 12, color: AppTheme.slate600),
+          ),
+        ),
+    ],
+  );
+}
+
 /// The rehiring list of [termLabel] as shown: each Student Assistant's
-/// latest evaluation and the decision, for the spreadsheet and the
-/// printout alike.
+/// latest evaluation, what they said about continuing, and the decision, for
+/// the spreadsheet and the printout alike.
 @visibleForTesting
 List<List<Object?>> rehiringCsvRows(
   List<User> users,
   Map<String, Evaluation?> evaluationFor,
   Map<String, RehireRecord?> recordFor,
-  String termLabel,
-) => [
+  String termLabel, [
+  Map<String, RehireAnswer?> answerFor = const {},
+]) => [
   [
     'Student Assistant',
     'SA ID',
     'Term',
     'Latest evaluation',
     'Recommended for rehire',
+    "Student's answer",
     'Decision',
     'Decided by',
     'Decided on',
@@ -46,6 +101,7 @@ List<List<Object?>> rehiringCsvRows(
         false => 'No',
         null => 'No evaluation',
       },
+      _answerWords(answerFor[u.id]),
       recordFor[u.id]?.decision ?? 'Pending',
       recordFor[u.id]?.decidedByName,
       recordFor[u.id]?.decidedAt,
@@ -125,6 +181,10 @@ class _RehiringScreenState extends State<RehiringScreen> {
       for (final u in candidates)
         u.id: state.rehireRecordFor(u.id, term.academicYear, term.semester),
     };
+    final answerFor = {
+      for (final u in candidates)
+        u.id: state.rehireAnswerFor(u.id, term.academicYear, term.semester),
+    };
 
     final q = _search.trim().toLowerCase();
     final visible = candidates.where((u) {
@@ -170,6 +230,7 @@ class _RehiringScreenState extends State<RehiringScreen> {
                           evaluationFor,
                           recordFor,
                           termLabel,
+                          answerFor,
                         ),
                       ),
                 onPrint: visible.isEmpty
@@ -189,6 +250,7 @@ class _RehiringScreenState extends State<RehiringScreen> {
                             evaluationFor,
                             recordFor,
                             termLabel,
+                            answerFor,
                           ),
                         ),
                       ),
@@ -263,6 +325,7 @@ class _RehiringScreenState extends State<RehiringScreen> {
                     term,
                     evaluationFor[user.id],
                     recordFor[user.id],
+                    answerFor[user.id],
                   ),
             ],
           ),
@@ -402,7 +465,9 @@ class _RehiringScreenState extends State<RehiringScreen> {
     _Term term,
     Evaluation? evaluation,
     RehireRecord? record,
+    RehireAnswer? answer,
   ) {
+    final declined = answer?.declined == true;
     final offices = state.officesForUser(user);
     final officeLabel = offices.isNotEmpty
         ? offices.map((o) => o.name).join(', ')
@@ -423,7 +488,7 @@ class _RehiringScreenState extends State<RehiringScreen> {
     final actions = <Widget>[
       if (record != null && record.isRehired)
         OutlinedButton.icon(
-          onPressed: busy
+          onPressed: busy || (!record.hasContract && declined)
               ? null
               : () => record.hasContract
                     ? _downloadContract(record)
@@ -452,8 +517,13 @@ class _RehiringScreenState extends State<RehiringScreen> {
           style: _outlinedStyle(AppTheme.slate600),
         ),
       if (record == null || !record.isRehired)
-        ElevatedButton.icon(
-          onPressed: busy ? null : () => decide(rehire: true),
+        Tooltip(
+          message: declined
+              ? "${user.name} said they don't want to continue. They can "
+                    'change their answer.'
+              : '',
+          child: ElevatedButton.icon(
+          onPressed: busy || declined ? null : () => decide(rehire: true),
           icon: busy
               ? const SizedBox(
                   width: 14,
@@ -477,6 +547,7 @@ class _RehiringScreenState extends State<RehiringScreen> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(11),
             ),
+          ),
           ),
         ),
     ];
@@ -553,9 +624,20 @@ class _RehiringScreenState extends State<RehiringScreen> {
                     runSpacing: 8,
                     children: [
                       _recommendationChip(evaluation),
+                      _answerChip(answer),
                       if (evaluation != null) _evaluationChip(evaluation),
                     ],
                   ),
+                  if (answer != null && answer.note.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      "Student's note: ${answer.note}",
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.slate600,
+                      ),
+                    ),
+                  ],
                   if (record != null) ...[
                     const SizedBox(height: 12),
                     _decisionDetails(state, record, busy),
@@ -599,7 +681,11 @@ class _RehiringScreenState extends State<RehiringScreen> {
         ? ('Pending', AppTheme.slate500, Icons.schedule_rounded)
         : record.isRehired
         ? ('Rehired', AppTheme.emerald500, Icons.check_circle_rounded)
-        : ('Not rehired', AppTheme.red500, Icons.cancel_rounded);
+        : (
+            record.studentDeclined ? 'Declined by student' : 'Not rehired',
+            AppTheme.red500,
+            Icons.cancel_rounded,
+          );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
@@ -676,6 +762,22 @@ class _RehiringScreenState extends State<RehiringScreen> {
           );
   }
 
+  Widget _answerChip(RehireAnswer? answer) => _chip(
+    icon: answer == null
+        ? Icons.chat_bubble_outline_rounded
+        : answer.wantsToContinue
+        ? Icons.how_to_reg_rounded
+        : Icons.person_off_outlined,
+    label: answer == null
+        ? 'Student: no answer yet'
+        : 'Student: ${_answerWords(answer).toLowerCase()}',
+    color: answer == null
+        ? AppTheme.slate500
+        : answer.wantsToContinue
+        ? AppTheme.emerald500
+        : AppTheme.red500,
+  );
+
   Widget _evaluationChip(Evaluation evaluation) => _chip(
     icon: Icons.fact_check_outlined,
     label:
@@ -688,6 +790,18 @@ class _RehiringScreenState extends State<RehiringScreen> {
   );
 
   Widget _decisionDetails(AppState state, RehireRecord record, bool busy) {
+    // Rehired on paper, but the student has since said they don't want to
+    // continue: it can't be put into effect, only changed.
+    final blocked =
+        record.isRehired &&
+        state
+                .rehireAnswerFor(
+                  record.studentId,
+                  record.academicYear,
+                  record.semester,
+                )
+                ?.declined ==
+            true;
     final decidedOn = DateTime.tryParse(record.decidedAt);
     final decidedLabel = decidedOn == null
         ? record.decidedAt
@@ -744,13 +858,17 @@ class _RehiringScreenState extends State<RehiringScreen> {
               spacing: 6,
               children: [
                 Text(
-                  'Takes effect when ${record.termLabel} starts.',
-                  style: const TextStyle(
+                  blocked
+                      ? "The student now says they don't want to continue. "
+                            'Edit this decision.'
+                      : 'Takes effect when ${record.termLabel} starts.',
+                  style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: AppTheme.amber500,
+                    color: blocked ? AppTheme.red500 : AppTheme.amber500,
                   ),
                 ),
+                if (!blocked)
                 TextButton(
                   onPressed: busy ? null : () => _applyNow(state, record),
                   style: TextButton.styleFrom(
@@ -965,6 +1083,7 @@ class _RehireDecisionDialog extends StatefulWidget {
 
 class _RehireDecisionDialogState extends State<_RehireDecisionDialog> {
   late bool _rehire;
+  RehireAnswer? _answer;
   String? _officeId;
   late final TextEditingController _remarksCtrl;
   bool _showRemarksError = false;
@@ -972,9 +1091,22 @@ class _RehireDecisionDialogState extends State<_RehireDecisionDialog> {
   @override
   void initState() {
     super.initState();
-    _rehire = widget.initialRehire;
-    _remarksCtrl = TextEditingController(text: widget.record?.remarks ?? '');
     final state = context.read<AppState>();
+    _answer = state.rehireAnswerFor(
+      widget.user.id,
+      widget.term.academicYear,
+      widget.term.semester,
+    );
+    // A student who said no can't be rehired: the dialog opens on Don't
+    // rehire, with the reason already written down.
+    _rehire = widget.initialRehire && _answer?.declined != true;
+    final recordedRemarks = widget.record?.remarks ?? '';
+    _remarksCtrl = TextEditingController(
+      text: _answer?.declined == true &&
+              (recordedRemarks.isEmpty || widget.record?.isRehired == true)
+          ? declinedByStudentRemarks
+          : recordedRemarks,
+    );
     final activeOffices = state.offices.where((o) => o.isActive);
     // Default to where they are now, else where the last decision put them.
     final current = state.officesForUser(widget.user).firstOrNull?.id;
@@ -1113,13 +1245,14 @@ class _RehireDecisionDialogState extends State<_RehireDecisionDialog> {
                     SizedBox(
                       width: double.infinity,
                       child: SegmentedButton<bool>(
-                        segments: const [
+                        segments: [
                           ButtonSegment(
                             value: true,
-                            icon: Icon(Icons.autorenew_rounded, size: 16),
-                            label: Text('Rehire'),
+                            enabled: _answer?.declined != true,
+                            icon: const Icon(Icons.autorenew_rounded, size: 16),
+                            label: const Text('Rehire'),
                           ),
-                          ButtonSegment(
+                          const ButtonSegment(
                             value: false,
                             icon: Icon(Icons.person_off_outlined, size: 16),
                             label: Text("Don't rehire"),
@@ -1142,6 +1275,10 @@ class _RehireDecisionDialogState extends State<_RehireDecisionDialog> {
                         ),
                       ),
                     ),
+                    if (_answer != null) ...[
+                      const SizedBox(height: 10),
+                      _studentAnswerLine(_answer!),
+                    ],
                     const SizedBox(height: 16),
                     if (_rehire) ...[
                       DropdownButtonFormField<String>(

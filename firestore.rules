@@ -968,7 +968,8 @@ service cloud.firestore {
       // the app raises for them, as plain text with no attachment link to
       // lure them to, and only the kinds their role raises: a Student's
       // application goes to the Heads; a Student Assistant's report goes to
-      // their supervisors and their class schedule to the Heads; a task's
+      // their supervisors, their class schedule and their answer about
+      // continuing next term to the Heads; a task's
       // status goes to whoever assigned it (a Head, or a former supervisor),
       // from anyone who holds the task, even one who is a Student again.
       //
@@ -995,6 +996,11 @@ service cloud.firestore {
               )
               || (
                 request.resource.data.type == 'schedule'
+                && isStudentAssistant()
+                && isHeadAccount(request.resource.data.userId)
+              )
+              || (
+                request.resource.data.type == 'rehire'
                 && isStudentAssistant()
                 && isHeadAccount(request.resource.data.userId)
               )
@@ -1119,6 +1125,53 @@ service cloud.firestore {
     // The Head's rehire decisions, one per student per term.
     match /rehireRecords/{id} {
       allow read, write: if isHead();
+    }
+
+    // A Student Assistant's own answer to "do you want to continue next
+    // term?", one per student per term. The student saves and changes only
+    // their own (never anyone else's, never delete); the Head reads them all
+    // on the Rehiring page and never writes them. The rules can't tell which
+    // term is the upcoming one, so a student could answer for any well-formed
+    // term: harmless, only the Head's page reads them by term.
+    match /rehireAnswers/{id} {
+      allow read: if isHead()
+        || (signedIn() && resource.data.studentId == request.auth.uid);
+
+      allow create: if validRehireAnswer(id);
+
+      allow update: if validRehireAnswer(id)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['studentName', 'wantsToContinue', 'note', 'answeredAt']);
+
+      allow delete: if false;
+
+      function validRehireAnswer(id) {
+        let d = request.resource.data;
+        return isStudentAssistant()
+          && d.keys().hasOnly([
+            'studentId', 'studentName', 'academicYear', 'semester',
+            'wantsToContinue', 'note', 'answeredAt'
+          ])
+          && d.keys().hasAll([
+            'studentId', 'studentName', 'academicYear', 'semester',
+            'wantsToContinue', 'note', 'answeredAt'
+          ])
+          && d.studentId == request.auth.uid
+          && d.studentName == currentName()
+          && d.academicYear is string
+          && d.academicYear.matches('^[0-9]{4}-[0-9]{4}$')
+          && d.semester in ['1st Semester', '2nd Semester', 'Summer']
+          && id == 'answer_' + request.auth.uid + '_' + d.academicYear + '_'
+            + {
+              '1st Semester': '1st-Semester',
+              '2nd Semester': '2nd-Semester',
+              'Summer': 'Summer'
+            }[d.semester]
+          && d.wantsToContinue is bool
+          && d.note is string
+          && d.note.size() <= 300
+          && d.answeredAt == request.time;
+      }
     }
 
     // Items a Supervisor forwards to the Head (reports, evaluations, DTR

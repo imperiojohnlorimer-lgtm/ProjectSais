@@ -264,6 +264,21 @@ cells as text, a column the title already says is dropped) and
 landscape, header row repeated; text goes in as DOM text, never HTML).
 Not on the Android app.
 
+### Rehiring (Head) and the student's answer
+
+The Head decides term by term on the Rehiring page (`AppStateRehiring` in
+`lib/models/app_state/rehiring.dart`; records in `rehireRecords`, Head-only).
+A Student Assistant answers "do you want to continue next term?" on their
+dashboard (`NextTermCard`, for `defaultRehireTerm`): one `RehireAnswer`
+per student per term in `rehireAnswers/answer_<uid>_<year>_<term>`, written
+only by the student (rules check the id against the term), read by the Head and
+that student. A new or changed answer notifies the Heads (type `rehire`, opens
+Rehiring). A student who said no can't be rehired: `decideRehire` refuses,
+`_applyRehireRecord` leaves an earlier "Rehired" unapplied, the page disables
+Rehire. "Not rehire" for them is saved with `studentDeclined`. The Head's
+start-up read loads the answers before applying due decisions. "No answer yet"
+can still be rehired.
+
 ### Acceptance date
 
 - A profile keeps `acceptedAt`: when the person was accepted as a Student

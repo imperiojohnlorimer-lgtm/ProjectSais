@@ -202,12 +202,13 @@ void main() {
       final rows = rehiringCsvRows([sam], {'s1': null}, {
         's1': null,
       }, '2nd Semester, AY 2026-2027');
-      expect(rows[1].sublist(0, 6), [
+      expect(rows[1].sublist(0, 7), [
         'Sam Santos',
         'SA 007',
         '2nd Semester, AY 2026-2027',
         null,
         'No evaluation',
+        'No answer yet',
         'Pending',
       ]);
     });

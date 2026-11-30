@@ -1441,6 +1441,100 @@ test('an application carries its class schedule from the applicant\'s own folder
   );
 });
 
+// ── rehire answers ─────────────────────────────────────────────────────
+
+const rehireAnswer = (over = {}) => ({
+  studentId: 'sa',
+  studentName: 'Sia Assistant',
+  academicYear: '2026-2027',
+  semester: '2nd Semester',
+  wantsToContinue: false,
+  note: 'Graduating',
+  answeredAt: serverTimestamp(),
+  ...over,
+});
+const answerId = 'answer_sa_2026-2027_2nd-Semester';
+
+test('an assistant answers about continuing, for themselves only', async () => {
+  await assertSucceeds(setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer()));
+  // Each term has its own id; the id must match the term in the document.
+  await assertSucceeds(
+    setDoc(doc(as('sa'), 'rehireAnswers', 'answer_sa_2027-2028_Summer'), rehireAnswer({ academicYear: '2027-2028', semester: 'Summer' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', 'answer_sa_2026-2027_Summer'), rehireAnswer()),
+  );
+  // Not for someone else, not as a Student, Supervisor or Head.
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', 'answer_stu_2026-2027_2nd-Semester'), rehireAnswer({ studentId: 'stu', studentName: 'Stu Student' })),
+  );
+  await assertFails(
+    setDoc(doc(as('stu'), 'rehireAnswers', 'answer_stu_2026-2027_2nd-Semester'), rehireAnswer({ studentId: 'stu', studentName: 'Stu Student' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sup'), 'rehireAnswers', 'answer_sup_2026-2027_2nd-Semester'), rehireAnswer({ studentId: 'sup', studentName: 'Sam Supervisor' })),
+  );
+  await assertFails(setDoc(doc(as('head'), 'rehireAnswers', answerId), rehireAnswer()));
+  // Not under another name, with a made-up time, an extra field, a long note,
+  // a term that is not one of the three, or a year that is not a year.
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ studentName: 'Someone Else' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ answeredAt: '2020-01-01' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ decision: 'Rehired' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ note: 'x'.repeat(301) })),
+  );
+  await assertSucceeds(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ note: 'x'.repeat(300) })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', 'answer_sa_2026-2027_Fall'), rehireAnswer({ semester: 'Fall' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', 'answer_sa_abc_2nd-Semester'), rehireAnswer({ academicYear: 'abc' })),
+  );
+  await assertFails(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ wantsToContinue: 'no' })),
+  );
+});
+
+test('the student changes their answer; nobody deletes one; reads are the student and the Head', async () => {
+  await assertSucceeds(setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer()));
+  // Changing the answer (and the name, after a rename) is fine...
+  await assertSucceeds(
+    setDoc(doc(as('sa'), 'rehireAnswers', answerId), rehireAnswer({ wantsToContinue: true, note: '' })),
+  );
+  await assertSucceeds(
+    updateDoc(doc(as('sa'), 'rehireAnswers', answerId), { wantsToContinue: false, answeredAt: serverTimestamp() }),
+  );
+  // ...but not which student or which term it belongs to.
+  await assertFails(
+    updateDoc(doc(as('sa'), 'rehireAnswers', answerId), { semester: 'Summer', answeredAt: serverTimestamp() }),
+  );
+  await assertFails(deleteDoc(doc(as('sa'), 'rehireAnswers', answerId)));
+  await assertFails(deleteDoc(doc(as('head'), 'rehireAnswers', answerId)));
+  await assertFails(updateDoc(doc(as('head'), 'rehireAnswers', answerId), { wantsToContinue: true }));
+  await assertSucceeds(getDoc(doc(as('sa'), 'rehireAnswers', answerId)));
+  await assertSucceeds(getDoc(doc(as('head'), 'rehireAnswers', answerId)));
+  await assertFails(getDoc(doc(as('sup'), 'rehireAnswers', answerId)));
+  await assertFails(getDoc(doc(as('stu'), 'rehireAnswers', answerId)));
+});
+
+test('an assistant tells the Head about a rehire answer', async () => {
+  await assertSucceeds(
+    setDoc(doc(as('sa'), 'notifications', 'n_rehire'), note('head', { type: 'rehire', title: 'Rehire Answer' })),
+  );
+  // Only to a Head, and only from an assistant.
+  await assertFails(setDoc(doc(as('sa'), 'notifications', 'n_rehire2'), note('sup', { type: 'rehire' })));
+  await assertFails(setDoc(doc(as('sa'), 'notifications', 'n_rehire3'), note('stu', { type: 'rehire' })));
+  await assertFails(setDoc(doc(as('stu'), 'notifications', 'n_rehire4'), note('head', { type: 'rehire' })));
+});
+
 test('an application\'s class schedule must be the applicant\'s own file', async () => {
   await assertFails(
     setDoc(
