@@ -7854,6 +7854,25 @@ class AppState extends ChangeNotifier {
       )
       .toList();
 
+  /// The office printed on [student]'s performance evaluation: the active
+  /// offices they work in that the signed-in supervisor heads, else every
+  /// active office they work in, else their department.
+  String evaluationOfficeFor(Student student) {
+    final id = (student.userId ?? '').trim().isNotEmpty
+        ? student.userId!.trim()
+        : student.id;
+    final theirs = offices
+        .where((o) => o.isActive && o.hasAssistant(id, student.name))
+        .toList();
+    final me = currentUser;
+    final mine = me == null
+        ? const <Office>[]
+        : theirs.where((o) => o.hasHead(me.id, me.name)).toList();
+    final chosen = mine.isNotEmpty ? mine : theirs;
+    if (chosen.isEmpty) return student.department;
+    return chosen.map((o) => o.name.trim()).join(', ');
+  }
+
   List<Student> get effectiveStudents {
     double hoursFor(Set<String> ids, Set<String> names) {
       final normalizedNames = names

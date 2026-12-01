@@ -275,6 +275,43 @@ extension AppStateApplicationsAndFolders on AppState {
     }
   }
 
+  /// Accounts holding a Student ID the Head never checked against a school
+  /// ID photo (typed at registration before the check existed, or set by
+  /// hand), by name. The Admin may clear them.
+  List<User> get unverifiedStudentIdAccounts => [
+    for (final u in users)
+      if (!u.isDeleted &&
+          (u.studentId ?? '').trim().isNotEmpty &&
+          u.studentIdVerifiedAt == null)
+        u,
+  ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  /// Clears the unverified Student IDs of the accounts in [userIds] (others
+  /// are skipped). Returns a problem to show, or null when done.
+  Future<String?> clearUnverifiedStudentIds(Iterable<String> userIds) async {
+    final wanted = userIds.toSet();
+    final ids = [
+      for (final u in unverifiedStudentIdAccounts)
+        if (wanted.contains(u.id)) u.id,
+    ];
+    if (ids.isEmpty) return null;
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.clearStudentIds(ids);
+    } catch (error) {
+      return 'Could not clear the Student IDs: $error';
+    }
+    final cleared = ids.toSet();
+    users = [
+      for (final u in users)
+        cleared.contains(u.id)
+            ? u.copyWith(clearStudentId: true, clearStudentIdVerification: true)
+            : u,
+    ];
+    _notify();
+    return null;
+  }
+
   /// Another account holding [app]'s Student ID, by name, or null: on a
   /// profile in the roster, or on another application this year. Shown on
   /// the Head's card, and approval refuses it.
@@ -594,6 +631,75 @@ extension AppStateApplicationsAndFolders on AppState {
     return match == null ? null : int.tryParse(match.group(1)!);
   }
 
+  /// The dates a new appointment runs, printed on the Contract of
+  /// Appointment and the Endorsement Letter: from today (or the term's
+  /// start, if later) to the end of the term in the academic year settings.
+  /// If that term is already over (settings not moved on yet), the next
+  /// regular term is used; Summer is skipped then, as on the Rehiring page
+  /// (a Summer term set in the settings and still running is used).
+  ({DateTime start, DateTime end, String academicYear, String semester})
+  appointmentPeriod({DateTime? now}) {
+    final clock = now ?? philippineClock();
+    final today = DateTime(clock.year, clock.month, clock.day);
+    var year = academicYear;
+    var semester = academicSemester;
+    for (var i = 0; i < 8; i++) {
+      final termStart = RehireRecord.termStart(year, semester);
+      final termEnd = RehireRecord.termEnd(year, semester);
+      if (termStart == null || termEnd == null) break;
+      if ((i == 0 || semester != 'Summer') && !termEnd.isBefore(today)) {
+        return (
+          start: termStart.isAfter(today) ? termStart : today,
+          end: termEnd,
+          academicYear: year,
+          semester: semester,
+        );
+      }
+      final next = RehireRecord.nextTerm(year, semester);
+      year = next.academicYear;
+      semester = next.semester;
+    }
+    final end = academicYearEnd.isBefore(today) ? today : academicYearEnd;
+    return (
+      start: today,
+      end: end,
+      academicYear: academicYear,
+      semester: academicSemester,
+    );
+  }
+
+  /// The first of [values] that isn't blank, or null.
+  static String? _firstFilled(List<String?> values) {
+    for (final value in values) {
+      final text = value?.trim() ?? '';
+      if (text.isNotEmpty) return text;
+    }
+    return null;
+  }
+
+  /// The officials named on the endorsement letters. Falls back to the
+  /// defaults when none are saved or they can't be read.
+  Future<EndorsementSignatories> loadEndorsementSignatories() async {
+    try {
+      _firestoreService ??= FirestoreService();
+      return await _firestoreService!.getEndorsementSignatories();
+    } catch (error) {
+      debugPrint('Could not load the endorsement signatories: $error');
+      return const EndorsementSignatories();
+    }
+  }
+
+  /// Remembers [value] for the next letter. A failed save is only logged:
+  /// it must never stop a document from being made.
+  Future<void> saveEndorsementSignatories(EndorsementSignatories value) async {
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.saveEndorsementSignatories(value);
+    } catch (error) {
+      debugPrint('Could not save the endorsement signatories: $error');
+    }
+  }
+
   Future<void> generateApprovedApplicantDocuments(String applicationId) async {
     await _generateApprovedApplicantDocument(
       applicationId,
@@ -666,6 +772,11 @@ extension AppStateApplicationsAndFolders on AppState {
 
     ApplicationDocument? contractDocument;
     ApplicationDocument? endorsementDocument;
+    final period = appointmentPeriod();
+    // What the applicant gave at screening, for a profile field left empty.
+    final screening = screeningRecords
+        .where((r) => r.applicationId == app.id)
+        .firstOrNull;
 
     if (includeContract) {
       final rawContractDocument = await const AppointmentDocumentService()
@@ -675,8 +786,8 @@ extension AppStateApplicationsAndFolders on AppState {
             officeName: officeName,
             supervisorName: supervisorName,
             supervisorRole: supervisorRole,
-            startDate: AppointmentDocumentService.formatDate(DateTime.now()),
-            endDate: 'End of Academic Term',
+            startDate: AppointmentDocumentService.formatDate(period.start),
+            endDate: AppointmentDocumentService.formatDate(period.end),
           );
       contractDocument = await _uploadGeneratedDocument(rawContractDocument);
     }
@@ -689,10 +800,26 @@ extension AppStateApplicationsAndFolders on AppState {
             supervisorName: supervisorName,
             officeName: officeName,
             campusName: applicant.campus ?? 'Main Campus',
-            studentId: applicant.studentId,
-            courseProgram: applicant.courseProgram,
-            yearLevel: applicant.yearLevel,
-            contactNumber: applicant.phone,
+            studentId: _firstFilled([
+              applicant.studentId,
+              app.studentNumber,
+              screening?.studentNumber,
+            ]),
+            courseProgram: _firstFilled([
+              applicant.courseProgram,
+              screening?.academicProgram,
+            ]),
+            yearLevel: _firstFilled([
+              applicant.yearLevel,
+              screening?.yearLevel,
+            ]),
+            contactNumber: _firstFilled([
+              applicant.phone,
+              screening?.contactInformation,
+            ]),
+            termLabel: '${period.semester}/ A.Y. ${period.academicYear}',
+            validityStart: AppointmentDocumentService.formatDate(period.start),
+            validityEnd: AppointmentDocumentService.formatDate(period.end),
             // "Endorsed By" is whoever (the Head) is generating this document.
             endorsedByName: currentUser?.name,
             endorsedByContact: currentUser?.phone,

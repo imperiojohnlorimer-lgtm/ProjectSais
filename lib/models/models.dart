@@ -2848,10 +2848,75 @@ class EndorsementData {
     required this.preparedByName,
     required this.preparedByTitle,
     required this.entries,
+    this.vpSurname = '',
   });
+
+  /// The surname in the letter's "Dear VP …:" line.
+  final String vpSurname;
 
   String get semesterLabel => '$semester, AY $academicYear';
   String get semesterLabelLong => '$semester, Academic Year $academicYear';
+}
+
+/// The officials named on the endorsement letters (the batch Endorsement
+/// Summary and the Interview form's request letter), kept in
+/// `meta/endorsement_signatories` so the Head types them once.
+class EndorsementSignatories {
+  final String vpName;
+  final String campusDirectorName;
+  final String headSwsName;
+  final String preparedByTitle;
+  final String _vpSurname;
+
+  /// The surname in "Dear VP …": as the Head typed it, else taken from
+  /// [vpName] (see [surnameOf]).
+  String get vpSurname =>
+      _vpSurname.trim().isNotEmpty ? _vpSurname.trim() : surnameOf(vpName);
+
+  static const defaultVpName = 'MARVIN P. PLATA, MAN, RN, RM';
+  static const defaultHeadSwsName = 'EMELITA R. RODELAS, RGC';
+  static const defaultPreparedByTitle = 'Head, Student Assistantship';
+
+  const EndorsementSignatories({
+    this.vpName = defaultVpName,
+    this.campusDirectorName = '',
+    this.headSwsName = defaultHeadSwsName,
+    this.preparedByTitle = defaultPreparedByTitle,
+    String vpSurname = '',
+  }) : _vpSurname = vpSurname;
+
+  /// A saved field left blank falls back to its default.
+  factory EndorsementSignatories.fromJson(Map<String, dynamic> json) {
+    String read(String key, String fallback) {
+      final value = json[key]?.toString().trim() ?? '';
+      return value.isEmpty ? fallback : value;
+    }
+
+    return EndorsementSignatories(
+      vpName: read('vpName', defaultVpName),
+      campusDirectorName: read('campusDirectorName', ''),
+      headSwsName: read('headSwsName', defaultHeadSwsName),
+      preparedByTitle: read('preparedByTitle', defaultPreparedByTitle),
+      vpSurname: read('vpSurname', ''),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'vpName': vpName,
+    'campusDirectorName': campusDirectorName,
+    'headSwsName': headSwsName,
+    'preparedByTitle': preparedByTitle,
+    'vpSurname': vpSurname,
+  };
+
+  /// The surname for "Dear VP …": the last word of the name before its
+  /// first comma, in title case ("MARVIN P. PLATA, MAN" -> "Plata").
+  static String surnameOf(String name) {
+    final words = name.split(',').first.trim().split(RegExp(r'\s+'));
+    final last = words.isEmpty ? '' : words.last;
+    if (last.isEmpty) return '';
+    return last[0].toUpperCase() + last.substring(1).toLowerCase();
+  }
 }
 
 /// One calendar month's worth of a Student Assistant's payroll period, so

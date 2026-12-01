@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../models/models.dart';
+import 'appointment_document_service.dart';
 
 class ScreeningDocumentService {
   const ScreeningDocumentService();
@@ -30,6 +31,8 @@ class ScreeningDocumentService {
     String? academicYear,
     Uint8List? photoBytes,
     String? photoExtension,
+    // The officials the request letter is addressed to.
+    EndorsementSignatories signatories = const EndorsementSignatories(),
   }) async {
     final template = (await rootBundle.load(_template)).buffer.asUint8List();
     final replacements = <String, String>{
@@ -47,11 +50,18 @@ class ScreeningDocumentService {
           : record.targetOfficeName,
       '{{REMARKS}}': record.generalNotes.isEmpty ? 'None' : record.generalNotes,
       '{{INTERVIEWER_NAME}}': record.interviewerName,
-      '{{INTERVIEW_DATE}}': record.interviewerDate,
+      '{{INTERVIEW_DATE}}': AppointmentDocumentService.formatSavedDate(
+        record.interviewerDate,
+      ),
       '{{NOTED_BY_NAME}}': record.notedByName,
       '{{NOTED_BY_TITLE}}': record.notedByTitle,
       '{{OVERALL_SCORE}}': _score(record).toStringAsFixed(1),
-      '{{GENERATED_DATE}}': _date(DateTime.now()),
+      '{{GENERATED_DATE}}': AppointmentDocumentService.formatDate(
+        DateTime.now(),
+      ),
+      '{{VP_NAME}}': signatories.vpName,
+      '{{VP_SURNAME}}': signatories.vpSurname,
+      '{{HEAD_SWS_NAME}}': signatories.headSwsName,
       '{{REC_HIGHLY}}': _check(record.recommendation, 'Highly Recommended'),
       '{{REC_RECOMMENDED}}': _check(record.recommendation, 'Recommended'),
       '{{REC_RESERVATIONS}}': _check(
@@ -111,8 +121,6 @@ class ScreeningDocumentService {
     return '$year-${year + 1}';
   }
 
-  String _date(DateTime date) =>
-      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   // Relationship id used for the embedded 2x2 photo. Anything unique and
   // XML-name-safe works here; it doesn't need to follow Word's "rIdN"

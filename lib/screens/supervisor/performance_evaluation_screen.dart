@@ -871,7 +871,10 @@ class _EvaluationFormDialogState extends State<_EvaluationFormDialog> {
       id: widget.existing?.id ?? '',
       studentId: widget.student.id,
       studentName: widget.student.name,
-      office: widget.student.department,
+      // A saved evaluation keeps the office it was rated for.
+      office: (widget.existing?.office.trim() ?? '').isNotEmpty
+          ? widget.existing!.office
+          : state.evaluationOfficeFor(widget.student),
       term: widget.term,
       periodCovered: periodCovered,
       dateOfRating: DateTime.now().toIso8601String().split('T').first,

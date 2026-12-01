@@ -35,14 +35,19 @@ String applicationFormFileName(Application app) {
 Future<Uint8List> loadFilledApplicationFormBytes(Application app) async {
   final doc = app.applicationFormDoc;
   if (doc != null) {
-    if (doc.bytes != null && doc.bytes!.isNotEmpty) return doc.bytes!;
+    if (doc.bytes != null && doc.bytes!.isNotEmpty) {
+      return ApplicationFormDocumentService.repairDocument(doc.bytes!);
+    }
     final hasPath = doc.storagePath?.trim().isNotEmpty == true;
     final hasUrl = doc.downloadUrl?.trim().isNotEmpty == true;
     if (hasPath || hasUrl) {
       try {
-        return await SupabaseStorageService.instance.fetchDocumentBytes(
-          path: doc.storagePath,
-          storedUrl: doc.downloadUrl,
+        // A form saved before the template was fixed is repaired here.
+        return ApplicationFormDocumentService.repairDocument(
+          await SupabaseStorageService.instance.fetchDocumentBytes(
+            path: doc.storagePath,
+            storedUrl: doc.downloadUrl,
+          ),
         );
       } catch (_) {
         if (app.applicationForm == null) rethrow;

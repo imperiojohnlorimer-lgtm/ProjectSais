@@ -92,6 +92,10 @@ void main() {
 
   final dialogTitle = find.text('Generate Endorsement Summary');
 
+  TextField field(WidgetTester tester, String label) => tester.widget<TextField>(
+    find.widgetWithText(TextField, label),
+  );
+
   testWidgets('opens the letter form for 17 approved students', (tester) async {
     await pumpPage(tester, [for (var i = 1; i <= 17; i++) _assistant(i)]);
 
@@ -180,6 +184,10 @@ void main() {
     await pumpPage(tester, [_assistant(1)]);
     await tester.tap(find.text('Endorsement Summary'));
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Campus Director Name'),
+      'DIRECTOR NAME',
+    );
 
     await tester.tap(find.text('Generate & Download'));
     await tester.pump();
@@ -208,5 +216,112 @@ void main() {
       findsOneWidget,
     );
     expect(dialogTitle, findsOneWidget);
+    // The letter was made before opening it failed: the names are kept.
+    expect(store.signatories?.campusDirectorName, 'DIRECTOR NAME');
+    expect(store.signatories?.vpName, EndorsementSignatories.defaultVpName);
+  });
+
+  testWidgets('starts with the usual officials and the current term', (
+    tester,
+  ) async {
+    await pumpPage(tester, [_assistant(1)]);
+    await tester.tap(find.text('Endorsement Summary'));
+    await tester.pumpAndSettle();
+
+    expect(
+      field(tester, 'VP Name').controller!.text,
+      'MARVIN P. PLATA, MAN, RN, RM',
+    );
+    expect(field(tester, 'VP surname in "Dear VP …"').controller!.text, 'Plata');
+    expect(
+      field(tester, 'Head, Student Welfare Services').controller!.text,
+      'EMELITA R. RODELAS, RGC',
+    );
+    expect(
+      field(tester, 'Prepared By (Title)').controller!.text,
+      'Head, Student Assistantship',
+    );
+    expect(field(tester, 'Semester').controller!.text, isNotEmpty);
+    final period = field(
+      tester,
+      'Effective Period (e.g. "January 5, 2026, to April 30, 2026")',
+    ).controller!.text;
+    expect(period, contains(', to '));
+  });
+
+  testWidgets('remembers the names typed last time', (tester) async {
+    store.signatories = const EndorsementSignatories(
+      vpName: 'JUAN DELA CRUZ, PHD',
+      campusDirectorName: 'MARIA SANTOS',
+      headSwsName: 'PEDRO REYES',
+      preparedByTitle: 'Head, Student Assistantship',
+    );
+    await pumpPage(tester, [_assistant(1)]);
+    await tester.tap(find.text('Endorsement Summary'));
+    await tester.pumpAndSettle();
+
+    expect(field(tester, 'VP Name').controller!.text, 'JUAN DELA CRUZ, PHD');
+    expect(field(tester, 'VP surname in "Dear VP …"').controller!.text, 'Cruz');
+    expect(
+      field(tester, 'Campus Director Name').controller!.text,
+      'MARIA SANTOS',
+    );
+    expect(
+      field(tester, 'Head, Student Welfare Services').controller!.text,
+      'PEDRO REYES',
+    );
+  });
+
+  testWidgets('a new VP name brings its surname; a typed one is kept', (
+    tester,
+  ) async {
+    store.signatories = const EndorsementSignatories(
+      vpName: 'JUAN DELA CRUZ, PHD',
+      vpSurname: 'Dela Cruz',
+    );
+    await pumpPage(tester, [_assistant(1)]);
+    await tester.tap(find.text('Endorsement Summary'));
+    await tester.pumpAndSettle();
+    final surname = find.widgetWithText(TextField, 'VP surname in "Dear VP …"');
+    expect(field(tester, 'VP surname in "Dear VP …"').controller!.text, 'Dela Cruz');
+
+    // A typed surname stays when the name is retyped...
+    await tester.enterText(
+      find.widgetWithText(TextField, 'VP Name'),
+      'JUAN DELA CRUZ, PHD, EDD',
+    );
+    expect(field(tester, 'VP surname in "Dear VP …"').controller!.text, 'Dela Cruz');
+
+    // ...and one taken from the name follows a new name.
+    await tester.enterText(surname, 'Cruz');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'VP Name'),
+      'ANA B. REYES, PHD',
+    );
+    expect(field(tester, 'VP surname in "Dear VP …"').controller!.text, 'Reyes');
+  });
+
+  testWidgets('will not make a letter with a blank official', (tester) async {
+    await pumpPage(tester, [_assistant(1)]);
+    await tester.tap(find.text('Endorsement Summary'));
+    await tester.pumpAndSettle();
+
+    // The Campus Director starts blank.
+    await tester.tap(find.text('Generate & Download'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fill in: Campus Director Name.'), findsOneWidget);
+    expect(find.text('Generating…'), findsNothing);
+    expect(store.signatories, isNull);
+    expect(dialogTitle, findsOneWidget);
+  });
+
+  test('the "Dear VP" surname comes from the name before its titles', () {
+    expect(
+      EndorsementSignatories.surnameOf('MARVIN P. PLATA, MAN, RN, RM'),
+      'Plata',
+    );
+    expect(EndorsementSignatories.surnameOf('Ana Reyes'), 'Reyes');
+    expect(EndorsementSignatories.surnameOf(''), '');
   });
 }

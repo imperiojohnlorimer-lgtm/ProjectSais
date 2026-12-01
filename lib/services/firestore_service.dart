@@ -1308,6 +1308,23 @@ class FirestoreService {
     });
   }
 
+  /// Removes the Student ID (and any check mark) from each account in
+  /// [uids], in batches. The Admin's. Their reservations are freed by the
+  /// roster sync once the profiles change.
+  Future<void> clearStudentIds(List<String> uids) async {
+    for (var i = 0; i < uids.length; i += 500) {
+      final batch = _db.batch();
+      for (final uid in uids.skip(i).take(500)) {
+        batch.update(_users.doc(uid), {
+          'studentId': FieldValue.delete(),
+          'studentIdVerifiedAt': FieldValue.delete(),
+          'studentIdVerifiedBy': FieldValue.delete(),
+        });
+      }
+      await batch.commit();
+    }
+  }
+
   /// Every reservation, Student ID key → account id. Admin and Head only.
   Future<Map<String, String>> getStudentIdClaims() async {
     final snapshot = await _studentIds.get();
@@ -2382,6 +2399,26 @@ class FirestoreService {
 
   Future<void> setHeadIds(List<String> ids) async {
     await _db.collection('meta').doc('heads').set({'ids': ids});
+  }
+
+  /// The officials the Head last named on an endorsement letter, or the
+  /// defaults when none were saved yet.
+  Future<EndorsementSignatories> getEndorsementSignatories() async {
+    final doc = await _db
+        .collection('meta')
+        .doc('endorsement_signatories')
+        .get();
+    final data = doc.data();
+    return data == null
+        ? const EndorsementSignatories()
+        : EndorsementSignatories.fromJson(data);
+  }
+
+  Future<void> saveEndorsementSignatories(EndorsementSignatories value) async {
+    await _db.collection('meta').doc('endorsement_signatories').set({
+      ...value.toJson(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
   }
 
   /// The task categories the Head manages, in meta/task_categories.

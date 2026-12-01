@@ -534,6 +534,28 @@ test('the Head and the Admin publish the Head list; a Supervisor cannot', async 
   await assertFails(setDoc(doc(as('stu'), 'meta', 'heads'), { ids: ['stu'] }));
 });
 
+// ── meta/endorsement_signatories ───────────────────────────────────────
+
+test('only the Head saves the endorsement signatories; staff read them', async () => {
+  const names = () => ({
+    vpName: 'VP Name',
+    vpSurname: 'Name',
+    campusDirectorName: 'Director',
+    headSwsName: 'Head SWS',
+    preparedByTitle: 'Head, Student Assistantship',
+    updatedAt: serverTimestamp(),
+  });
+  const ref = (uid) => doc(as(uid), 'meta', 'endorsement_signatories');
+  await assertSucceeds(setDoc(ref('head'), names()));
+  await assertSucceeds(getDoc(ref('sup')));
+  await assertFails(setDoc(ref('sup'), names()));
+  await assertFails(setDoc(ref('admin'), names()));
+  await assertFails(setDoc(ref('stu'), names()));
+  // Only the named fields.
+  await assertFails(setDoc(ref('head'), { ...names(), extra: true }));
+  await assertFails(deleteDoc(ref('head')));
+});
+
 test('everyone signed in reads the Head list', async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'meta', 'heads'), { ids: ['head'] });

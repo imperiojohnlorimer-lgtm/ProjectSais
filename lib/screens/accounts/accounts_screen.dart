@@ -10,6 +10,7 @@ import '../../utils/csv_export.dart';
 import '../../utils/input_formats.dart';
 import '../../utils/philippine_dates.dart';
 import '../../widgets/avatar_editor.dart';
+import '../../widgets/clear_student_ids_dialog.dart';
 import '../../widgets/document_preview.dart';
 import '../../utils/list_print.dart';
 import '../../widgets/export_list_button.dart';
@@ -697,6 +698,38 @@ class _AccountsScreenState extends State<AccountsScreen>
               ExportListButton(
                 onSaveCsv: users.isEmpty ? null : () => _exportAccounts(users),
                 onPrint: users.isEmpty ? null : () => _printAccounts(users),
+              ),
+              Builder(
+                builder: (context) {
+                  final count = state.unverifiedStudentIdAccounts.length;
+                  return OutlinedButton.icon(
+                    onPressed: count == 0
+                        ? null
+                        : () => showClearStudentIdsDialog(context),
+                    icon: const Icon(Icons.badge_outlined, size: 16),
+                    label: Text(
+                      count == 0
+                          ? 'No unverified Student IDs'
+                          : 'Clear unverified Student IDs ($count)',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.maroon,
+                      side: BorderSide(
+                        color: count == 0
+                            ? AppTheme.slate200
+                            : AppTheme.maroon.withValues(alpha: 0.5),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  );
+                },
               ),
             ],
           ),

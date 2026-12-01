@@ -397,6 +397,12 @@ extension AppStateRehiring on AppState {
     final startDate = termStart == null || termStart.isBefore(today)
         ? today
         : termStart;
+    // The term's last day; a term already over keeps the words instead, so
+    // the contract never ends before it starts.
+    final termEnd = RehireRecord.termEnd(record.academicYear, record.semester);
+    final endDate = termEnd == null || termEnd.isBefore(startDate)
+        ? 'End of ${record.termLabel}'
+        : AppointmentDocumentService.formatDate(termEnd);
     final raw = await const AppointmentDocumentService()
         .generateContractOfAppointment(
           application: Application(
@@ -415,7 +421,7 @@ extension AppStateRehiring on AppState {
               : 'Office Supervisor',
           supervisorRole: 'Supervisor',
           startDate: AppointmentDocumentService.formatDate(startDate),
-          endDate: 'End of ${record.termLabel}',
+          endDate: endDate,
         );
     final bytes = raw.bytes;
     if (bytes == null || bytes.isEmpty) {

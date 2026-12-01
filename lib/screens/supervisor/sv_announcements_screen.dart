@@ -1,12 +1,8 @@
-import 'package:file_picker/file_picker.dart';
-import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../utils/file_names.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
-import '../../services/supabase_storage_service.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/announcement_widgets.dart';
@@ -175,9 +171,6 @@ class _RequestDialog extends StatefulWidget {
 }
 
 class _RequestDialogState extends State<_RequestDialog> {
-  // What the upload-document function accepts.
-  static const _attachmentTypes = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png'];
-  static const _maxAttachmentBytes = 10 * 1024 * 1024;
   static const _months = [
     'Jan',
     'Feb',
@@ -200,11 +193,6 @@ class _RequestDialogState extends State<_RequestDialog> {
   final _skills = <String>[];
   final _office = _OfficeSelection();
   late final List<Office> _offices;
-  PlatformFile? _attachment;
-  // Kept once uploaded, so trying again after a failed send doesn't
-  // upload the file twice.
-  String? _attachmentUrl;
-  String? _attachmentPath;
   bool _submitting = false;
   Map<String, String> _errors = const {};
 
@@ -243,33 +231,6 @@ class _RequestDialogState extends State<_RequestDialog> {
       () => _deadline.text =
           '${_months[picked.month - 1]} ${picked.day}, ${picked.year}',
     );
-  }
-
-  Future<void> _pickAttachment() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: _attachmentTypes,
-      allowMultiple: false,
-      withData: true,
-    );
-    if (result == null || result.files.isEmpty || !mounted) return;
-    final file = result.files.single;
-    if (file.bytes == null) return;
-    if (file.size > _maxAttachmentBytes) {
-      setState(
-        () => _errors = {
-          ..._errors,
-          'attachment': '${file.name} is over 10 MB. Choose a smaller file.',
-        },
-      );
-      return;
-    }
-    setState(() {
-      _attachment = file;
-      _attachmentUrl = null;
-      _attachmentPath = null;
-      _errors = {..._errors}..remove('attachment');
-    });
   }
 
   Map<String, String> _validate() {
@@ -313,38 +274,6 @@ class _RequestDialogState extends State<_RequestDialog> {
     final navigator = Navigator.of(context);
     setState(() => _submitting = true);
 
-    final file = _attachment;
-    if (file != null && _attachmentUrl == null) {
-      try {
-        final uid =
-            fb_auth.FirebaseAuth.instance.currentUser?.uid ??
-            state.currentUser?.id ??
-            'user';
-        // The same root as the Head's announcement attachments, which any
-        // signed-in viewer can open.
-        final path =
-            'announcements/$uid/${DateTime.now().millisecondsSinceEpoch}/${randomObjectName(file.name)}';
-        final extension = file.extension?.toLowerCase();
-        _attachmentUrl = await SupabaseStorageService.instance.uploadDocument(
-          bytes: file.bytes!,
-          path: path,
-          contentType: extension == null
-              ? null
-              : SupabaseStorageService.contentTypeForExtension(extension),
-        );
-        _attachmentPath = path;
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _submitting = false);
-        AppSnackBar.showWithMessenger(
-          messenger,
-          'The attachment could not be uploaded: $e',
-          type: SnackType.error,
-        );
-        return;
-      }
-    }
-
     final now = DateTime.now();
     final deadline = _deadline.text.trim();
     final slots = _slots.text.trim();
@@ -365,10 +294,6 @@ class _RequestDialogState extends State<_RequestDialog> {
         officeId: _office.office?.id,
         officeName: _office.resolvedName,
         approvalStatus: 'Pending',
-        attachmentName: file?.name,
-        attachmentUrl: _attachmentUrl,
-        attachmentPath: _attachmentPath,
-        attachmentSize: file == null ? null : file.size / (1024 * 1024),
       ),
     );
     if (!mounted) return;
@@ -584,10 +509,6 @@ class _RequestDialogState extends State<_RequestDialog> {
         _sectionLabel('NEEDED SKILLS'),
         const SizedBox(height: 10),
         _skillsBox(),
-        const SizedBox(height: 20),
-        _sectionLabel('ATTACHMENT'),
-        const SizedBox(height: 10),
-        _attachmentBox(),
       ],
     );
   }
@@ -691,94 +612,6 @@ class _RequestDialogState extends State<_RequestDialog> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _attachmentBox() {
-    final file = _attachment;
-    final error = _errors['attachment'];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppTheme.slate50,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(
-              color: error == null ? AppTheme.slate200 : AppTheme.red500,
-            ),
-          ),
-          child: file == null
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _submitting ? null : _pickAttachment,
-                      icon: const Icon(Icons.attach_file_rounded, size: 16),
-                      label: const Text('Attach a file for download'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.maroon,
-                        side: const BorderSide(color: AppTheme.maroon),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Optional. PDF, Word or image, up to 10 MB.',
-                      style: TextStyle(fontSize: 11, color: AppTheme.slate500),
-                    ),
-                  ],
-                )
-              : Row(
-                  children: [
-                    const Icon(
-                      Icons.description_outlined,
-                      size: 18,
-                      color: AppTheme.maroon,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        file.name,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.slate700,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (!_submitting)
-                      IconButton(
-                        tooltip: 'Remove attachment',
-                        onPressed: () => setState(() {
-                          _attachment = null;
-                          _attachmentUrl = null;
-                          _attachmentPath = null;
-                        }),
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 16,
-                          color: AppTheme.slate400,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                  ],
-                ),
-        ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 4),
-            child: Text(
-              error,
-              style: const TextStyle(fontSize: 11.5, color: AppTheme.red500),
-            ),
-          ),
-      ],
     );
   }
 

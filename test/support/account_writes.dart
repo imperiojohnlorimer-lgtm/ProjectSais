@@ -29,6 +29,27 @@ mixin AccountWrites on FirestoreService {
   /// Every field-level profile write, in order.
   final profileFieldWrites = <({String id, Map<String, dynamic> fields})>[];
 
+  /// Accounts whose Student ID [clearStudentIds] removed, in order.
+  final clearedStudentIds = <String>[];
+
+  @override
+  Future<void> clearStudentIds(List<String> uids) async {
+    if (failAccountWrites) throw Exception('permission-denied');
+    clearedStudentIds.addAll(uids);
+  }
+
+  /// meta/endorsement_signatories; null means never saved.
+  EndorsementSignatories? signatories;
+
+  @override
+  Future<EndorsementSignatories> getEndorsementSignatories() async =>
+      signatories ?? const EndorsementSignatories();
+
+  @override
+  Future<void> saveEndorsementSignatories(EndorsementSignatories value) async {
+    signatories = value;
+  }
+
   @override
   Future<void> updateUserFields(String id, Map<String, dynamic> fields) async {
     if (failAccountWrites) throw Exception('permission-denied');

@@ -31,8 +31,9 @@ class AppointmentDocumentService {
 
     final replacements = <String, String>{
       '{{STUDENT_NAME}}': applicant.name,
-      '{{OFFICE_COLLEGE}}':
-          '$officeName${applicant.department != null ? ' (${applicant.department})' : ''}',
+      '{{OFFICE_COLLEGE}}': (applicant.department ?? '').trim().isEmpty
+          ? officeName
+          : '$officeName (${applicant.department!.trim()})',
       '{{START_DATE}}': startDate,
       '{{END_DATE}}': endDate,
       // Printed name is known at generation time; the date is left blank
@@ -156,6 +157,8 @@ class AppointmentDocumentService {
     String? scheduleAvailability,
     String? validityStart,
     String? validityEnd,
+    // e.g. "1st Semester/ A.Y. 2026-2027", under the letter's title.
+    String? termLabel,
     DateTime? dateOfEndorsement,
     // "Endorsed By" block — sourced from the admin account generating the
     // document, not hardcoded. Falls back to sensible placeholders/defaults
@@ -177,18 +180,22 @@ class AppointmentDocumentService {
       '{{OFFICE_DEPT}}': officeName,
       '{{IMMEDIATE_SUPERVISOR}}': supervisorName,
       '{{STUDENT_FULL_NAME}}': applicant.name,
-      '{{STUDENT_ID}}': studentId ?? '____________',
-      '{{COURSE_PROGRAM}}': courseProgram ?? '____________',
-      '{{YEAR_LEVEL}}': yearLevel ?? applicant.yearLevel ?? '____________',
-      '{{CONTACT_NUMBER}}': contactNumber ?? applicant.phone ?? '____________',
-      '{{EMAIL_ADDRESS}}': applicant.email,
-      '{{SCHEDULE_AVAILABILITY}}': scheduleAvailability ?? 'See Attached Class Schedule',
-      '{{VALIDITY_START}}': validityStart ?? '____________',
-      '{{VALIDITY_END}}': validityEnd ?? '____________',
-      '{{ENDORSED_BY_NAME}}': endorsedByName ?? '____________',
+      '{{STUDENT_ID}}': _filled([studentId, applicant.studentId]),
+      '{{COURSE_PROGRAM}}': _filled([courseProgram, applicant.courseProgram]),
+      '{{YEAR_LEVEL}}': _filled([yearLevel, applicant.yearLevel]),
+      '{{CONTACT_NUMBER}}': _filled([contactNumber, applicant.phone]),
+      '{{EMAIL_ADDRESS}}': _filled([applicant.email]),
+      '{{SCHEDULE_AVAILABILITY}}': _filled([
+        scheduleAvailability,
+        'See Attached Class Schedule',
+      ]),
+      '{{VALIDITY_START}}': _filled([validityStart]),
+      '{{VALIDITY_END}}': _filled([validityEnd]),
+      '{{TERM_LABEL}}': _filled([termLabel]),
+      '{{ENDORSED_BY_NAME}}': _filled([endorsedByName]),
       '{{ENDORSED_BY_POSITION}}': 'Head of Student Assistantship',
-      '{{ENDORSED_BY_CONTACT}}': endorsedByContact ?? '____________',
-      '{{ENDORSED_BY_EMAIL}}': endorsedByEmail ?? '____________',
+      '{{ENDORSED_BY_CONTACT}}': _filled([endorsedByContact]),
+      '{{ENDORSED_BY_EMAIL}}': _filled([endorsedByEmail]),
     };
 
     final docBytes = _fillTemplateGeneric(templateBytes, replacements);
@@ -208,6 +215,15 @@ class AppointmentDocumentService {
     );
   }
 
+  /// The first of [values] that isn't blank, else a line to write on.
+  static String _filled(List<String?> values) {
+    for (final value in values) {
+      final text = value?.trim() ?? '';
+      if (text.isNotEmpty) return text;
+    }
+    return '____________';
+  }
+
   String _monthName(int month) {
     const names = [
       'January', 'February', 'March', 'April', 'May', 'June',
@@ -225,6 +241,15 @@ class AppointmentDocumentService {
       'July', 'August', 'September', 'October', 'November', 'December',
     ];
     return '${names[date.month - 1]} ${date.day.toString().padLeft(2, '0')}, ${date.year}';
+  }
+
+  /// A saved yyyy-MM-dd date (or ISO time) as [formatDate] prints it;
+  /// anything else, or a blank, as saved.
+  static String formatSavedDate(String value) {
+    final text = value.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(text)) return text;
+    final date = DateTime.tryParse(text.substring(0, 10));
+    return date == null ? text : formatDate(date);
   }
 
   /// Same substitution logic as _fillTemplate, factored out so both

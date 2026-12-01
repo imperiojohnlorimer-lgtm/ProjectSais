@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/supabase_storage_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/document_kind.dart';
+import '../utils/docx_repair.dart';
 import '../utils/web_document_view.dart';
 import '../utils/web_download_stub.dart'
     if (dart.library.html) '../utils/web_download.dart'
@@ -91,6 +92,9 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
     Uint8List bytes;
     try {
       bytes = await widget.loader();
+      // A Word file saved with a bad XML prefix (older Application Forms)
+      // is mended here, so it shows and downloads in a form Word opens.
+      if (_kind == DocumentKind.docx) bytes = repairDocx(bytes);
     } on DocumentLoadException catch (e) {
       return _fail(attempt, e.message);
     } on FormatException catch (e) {

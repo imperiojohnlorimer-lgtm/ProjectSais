@@ -939,6 +939,8 @@ class EndorsementSummaryButton extends StatelessWidget {
       );
       return;
     }
+    // The officials the Head named last time (or the defaults).
+    final signatories = await state.loadEndorsementSignatories();
     // Left the page while the IDs were being given out: no dialog now.
     if (!context.mounted) return;
     if (noProfile.isNotEmpty) {
@@ -966,23 +968,41 @@ class EndorsementSummaryButton extends StatelessWidget {
       'November',
       'December',
     ];
-    final dateCtrl = TextEditingController(
-      text: '${months[today.month - 1]} ${today.day}, ${today.year}',
-    );
-    final semesterCtrl = TextEditingController(text: '1st Semester');
+    String longDate(DateTime d) => '${months[d.month - 1]} ${d.day}, ${d.year}';
+    // The term the new Student Assistants serve: the same dates their
+    // contracts and endorsement letters carry.
+    final period = state.appointmentPeriod();
+    final dateCtrl = TextEditingController(text: longDate(today));
+    final semesterCtrl = TextEditingController(text: period.semester);
     final academicYearCtrl = TextEditingController(
-      text: state.academicYear.replaceAll('-', '–'),
+      text: period.academicYear.replaceAll('-', '–'),
     );
-    final effectivePeriodCtrl = TextEditingController();
+    final effectivePeriodCtrl = TextEditingController(
+      text: '${longDate(period.start)}, to ${longDate(period.end)}',
+    );
     final batchLabelCtrl = TextEditingController(text: 'BATCH 1');
-    final vpNameCtrl = TextEditingController();
-    final campusDirectorCtrl = TextEditingController();
-    final headSwsCtrl = TextEditingController();
+    final vpNameCtrl = TextEditingController(text: signatories.vpName);
+    final vpSurnameCtrl = TextEditingController(text: signatories.vpSurname);
+    // A new VP name brings its surname along, unless the Head typed a
+    // different one for the old name.
+    var lastVpName = vpNameCtrl.text;
+    vpNameCtrl.addListener(() {
+      if (vpNameCtrl.text == lastVpName) return;
+      if (vpSurnameCtrl.text.trim() ==
+          EndorsementSignatories.surnameOf(lastVpName)) {
+        vpSurnameCtrl.text = EndorsementSignatories.surnameOf(vpNameCtrl.text);
+      }
+      lastVpName = vpNameCtrl.text;
+    });
+    final campusDirectorCtrl = TextEditingController(
+      text: signatories.campusDirectorName,
+    );
+    final headSwsCtrl = TextEditingController(text: signatories.headSwsName);
     final preparedByNameCtrl = TextEditingController(
       text: state.currentUser?.name ?? '',
     );
     final preparedByTitleCtrl = TextEditingController(
-      text: 'Head, Student Affairs and Services',
+      text: signatories.preparedByTitle,
     );
 
     final officeCtrls = <TextEditingController>[];
@@ -1015,6 +1035,19 @@ class EndorsementSummaryButton extends StatelessWidget {
       }
 
       if (generateError != null) setDialog(() => generateError = null);
+      // A letter with a blank addressee or date can't be sent.
+      final missing = [
+        if (dateCtrl.text.trim().isEmpty) 'Date',
+        if (effectivePeriodCtrl.text.trim().isEmpty) 'Effective Period',
+        if (vpNameCtrl.text.trim().isEmpty) 'VP Name',
+        if (campusDirectorCtrl.text.trim().isEmpty) 'Campus Director Name',
+        if (headSwsCtrl.text.trim().isEmpty) 'Head, Student Welfare Services',
+        if (preparedByNameCtrl.text.trim().isEmpty) 'Prepared By (Name)',
+      ];
+      if (missing.isNotEmpty) {
+        setDialog(() => generateError = 'Fill in: ${missing.join(', ')}.');
+        return;
+      }
       try {
         final entries = <EndorsementEntry>[
           for (var i = 0; i < approved.length; i++)
@@ -1038,6 +1071,9 @@ class EndorsementSummaryButton extends StatelessWidget {
           preparedByName: preparedByNameCtrl.text.trim(),
           preparedByTitle: preparedByTitleCtrl.text.trim(),
           entries: entries,
+          vpSurname: vpSurnameCtrl.text.trim().isNotEmpty
+              ? vpSurnameCtrl.text.trim()
+              : EndorsementSignatories.surnameOf(vpNameCtrl.text),
         );
 
         final doc = await const EndorsementDocumentService()
@@ -1046,6 +1082,18 @@ class EndorsementSummaryButton extends StatelessWidget {
         if (bytes == null || bytes.isEmpty) {
           throw Exception('Failed to generate the endorsement document.');
         }
+
+        // The letter is made: remember the names for next time (a failed
+        // save doesn't matter here).
+        state.saveEndorsementSignatories(
+          EndorsementSignatories(
+            vpName: vpNameCtrl.text.trim(),
+            campusDirectorName: campusDirectorCtrl.text.trim(),
+            headSwsName: headSwsCtrl.text.trim(),
+            preparedByTitle: preparedByTitleCtrl.text.trim(),
+            vpSurname: vpSurnameCtrl.text.trim(),
+          ),
+        );
 
         if (kIsWeb) {
           web_download.WebDownloadUtils.downloadBytes(doc.fileName, bytes);
@@ -1139,6 +1187,11 @@ class EndorsementSummaryButton extends StatelessWidget {
                             _endorsementField(
                               'VP Name',
                               vpNameCtrl,
+                              width: 290,
+                            ),
+                            _endorsementField(
+                              'VP surname in "Dear VP …"',
+                              vpSurnameCtrl,
                               width: 290,
                             ),
                             _endorsementField(

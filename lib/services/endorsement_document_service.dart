@@ -38,6 +38,9 @@ class EndorsementDocumentService {
       '{{EFFECTIVE_PERIOD}}': data.effectivePeriod,
       '{{BATCH_LABEL}}': data.batchLabel,
       '{{VP_NAME}}': data.vpName,
+      '{{VP_SURNAME}}': data.vpSurname.trim().isNotEmpty
+          ? data.vpSurname.trim()
+          : EndorsementSignatories.surnameOf(data.vpName),
       '{{CAMPUS_DIRECTOR_NAME}}': data.campusDirectorName,
       '{{HEAD_SWS_NAME}}': data.headSwsName,
       '{{PREPARED_BY_NAME}}': data.preparedByName,

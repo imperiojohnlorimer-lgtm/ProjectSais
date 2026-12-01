@@ -1399,6 +1399,17 @@ service cloud.firestore {
       allow write: if isHead();
     }
 
+    // The officials the Head names on endorsement letters (VP, Campus
+    // Director, Head of Student Welfare Services), remembered for next time.
+    match /meta/endorsement_signatories {
+      allow read: if signedIn();
+      allow create, update: if isHead()
+        && request.resource.data.keys().hasOnly([
+          'vpName', 'vpSurname', 'campusDirectorName', 'headSwsName',
+          'preparedByTitle', 'updatedAt'
+        ]);
+    }
+
     // Every other meta document. Firestore allows a request if any matching
     // rule does, and this one matches the documents above too — so it must
     // leave them out: its staff write would let a Head or Supervisor change
@@ -1409,7 +1420,7 @@ service cloud.firestore {
       allow write: if isStaff()
         && !(document in [
           'academic_year_settings', 'task_categories', 'task_templates',
-          'heads', 'saCounter', 'current_qr'
+          'heads', 'saCounter', 'current_qr', 'endorsement_signatories'
         ]);
     }
 

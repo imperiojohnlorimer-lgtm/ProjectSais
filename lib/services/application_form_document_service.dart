@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/models.dart';
+import '../utils/docx_repair.dart';
 
 /// Generates the filled official MarSU "Application Form for Student
 /// Assistantship" (.docx) from [assets/templates/application_form_template.docx].
@@ -130,6 +131,14 @@ class ApplicationFormDocumentService {
       return null;
     }
   }
+
+  /// See [repairXmlNamespacePrefixes].
+  static String repairXmlPrefixes(String xml) => repairXmlNamespacePrefixes(xml);
+
+  /// [docx] with its XML namespace prefixes repaired, so an Application Form
+  /// saved before the template was fixed (December 2026) opens again. See
+  /// [repairDocx].
+  static Uint8List repairDocument(Uint8List docx) => repairDocx(docx);
 
   String _box(bool checked) => checked ? '[X]' : '[ ]';
 

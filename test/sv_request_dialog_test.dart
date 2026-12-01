@@ -99,10 +99,12 @@ void main() {
         'BASIC INFORMATION',
         'OFFICE & SCHEDULE',
         'NEEDED SKILLS',
-        'ATTACHMENT',
       ]) {
         expect(find.text(section), findsOneWidget);
       }
+      // A request carries no file: the Head's hiring call has the details.
+      expect(find.text('ATTACHMENT'), findsNothing);
+      expect(find.text('Attach a file for download'), findsNothing);
       // Students never apply to a request, so it asks for no documents
       // and has no applications to accept.
       expect(find.text('REQUIREMENTS'), findsNothing);

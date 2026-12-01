@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../models/models.dart';
+import 'appointment_document_service.dart';
 
 /// Generates the "Performance Evaluation for Student Assistants" document
 /// by filling in the *actual* university-provided .docx template
@@ -66,7 +67,9 @@ class PerformanceEvaluationDocumentService {
       '{{STUDENT_NAME}}': evaluation.studentName,
       '{{OFFICE_DEPT}}': evaluation.office,
       '{{PERIOD_COVERED}}': evaluation.periodCovered,
-      '{{DATE_OF_RATING}}': evaluation.dateOfRating,
+      '{{DATE_OF_RATING}}': AppointmentDocumentService.formatSavedDate(
+        evaluation.dateOfRating,
+      ),
       '{{ELIGIBLE_YES_MARK}}': evaluation.eligibleForRehire ? '☒' : '☐',
       '{{ELIGIBLE_NO_MARK}}': evaluation.eligibleForRehire ? '☐' : '☒',
       '{{MARK_FIRST}}': termCheckMark(evaluation.term, 'First Semester'),

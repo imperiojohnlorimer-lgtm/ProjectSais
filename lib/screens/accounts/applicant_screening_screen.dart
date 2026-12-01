@@ -2345,11 +2345,14 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
     if (generatingResult) return;
     setState(() => generatingResult = true);
     try {
+      final state = context.read<AppState>();
       final photo = await _applicantPhotoForDownload(record);
+      final signatories = await state.loadEndorsementSignatories();
       final document = await const ScreeningDocumentService()
           .generateScreeningResult(
             record: record,
-            academicYear: context.read<AppState>().academicYear,
+            academicYear: state.academicYear,
+            signatories: signatories,
             photoBytes: photo?.bytes,
             photoExtension: photo?.extension,
           );
