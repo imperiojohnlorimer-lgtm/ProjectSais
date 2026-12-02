@@ -245,19 +245,25 @@ class _PayrollScreenState extends State<PayrollScreen> {
   Future<void> _confirmRelease(
     BuildContext context,
     AppState state,
-    List<PayrollRecord> approved,
-  ) async {
+    List<PayrollRecord> approved, {
+    required int approvedInPeriod,
+    String? filters,
+  }) async {
     if (approved.isEmpty) return;
     final total = approved.fold<double>(0, (sum, p) => sum + p.grossPay);
+    final left = approvedInPeriod - approved.length;
+    final who = filters == null
+        ? 'all ${approved.length} approved Student Assistant(s)'
+        : 'the ${approved.length} shown ($filters)';
 
     final confirmed = await showConfirmDialog(
       context,
       title: 'Release Payout',
       message:
-          'This will release payout to ${approved.length} Student '
-          'Assistant(s) for $_periodLabel, totaling '
-          '${_peso(total)}, and notify each of them. This '
-          'cannot be undone.',
+          'This will release payout to $who for $_periodLabel, totaling '
+          '${_peso(total)}, and notify each of them. '
+          '${filters != null && left > 0 ? '$left other approved Student Assistant(s) are not included and stay Approved. ' : ''}'
+          'This cannot be undone.',
       confirmLabel: 'Release',
       confirmColor: AppTheme.emerald500,
     );
@@ -414,6 +420,31 @@ class _PayrollScreenState extends State<PayrollScreen> {
       return true;
     }).toList();
 
+    final filters = [
+      if (_campusFilter != 'All') 'Campus: $_campusFilter',
+      if (_departmentFilter != 'All') 'Department: $_departmentFilter',
+      if (_officeFilter != 'All')
+        'Office: ${_officeFilter == _unassignedOffice ? 'Unassigned' : _officeFilter}',
+    ];
+    // A requirement returned after approval holds the whole release; people
+    // with hours who aren't in the approved payroll only get a warning.
+    final blockers = state.approvedPayrollBlockers(_start, _end);
+    final approvedInPeriod = allPreview
+        .where((p) => p.status == 'Approved')
+        .length;
+    final outsiders =
+        allPreview.any((p) => p.status == 'Approved' || p.status == 'Released')
+        ? allPreview
+              .where((p) => p.status == 'Ready' || p.status == 'Incomplete')
+              .toList()
+        : const <PayrollRecord>[];
+    final termStart = RehireRecord.termStart(_academicYear, _semester);
+    final termEnd = RehireRecord.termEnd(_academicYear, _semester);
+    final pastTerm =
+        termStart != null &&
+        termEnd != null &&
+        (_start.isBefore(termStart) || _end.isAfter(termEnd));
+
     // Approving is for the whole period at once, so it goes by everyone in
     // it whatever the filters show; releasing goes by what's listed.
     final allReady = allPreview.where((p) => p.status == 'Ready').toList();
@@ -476,7 +507,55 @@ class _PayrollScreenState extends State<PayrollScreen> {
                 readyTotal: readyTotal,
                 approvedTotal: approvedTotal,
                 hasSavedSheet: hasSavedSheet,
+                blockers: blockers,
+                approvedInPeriod: approvedInPeriod,
+                filters: filters.isEmpty ? null : filters.join(', '),
               ),
+              if (blockers.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _PayrollNotice(
+                  icon: Icons.block_rounded,
+                  color: AppTheme.red500,
+                  title: 'Release is held',
+                  lines: [
+                    for (final b in blockers.take(5))
+                      AppStatePayroll.payrollBlockerText(b),
+                    if (blockers.length > 5)
+                      'and ${blockers.length - 5} more.',
+                    'The Head checks it again on Payroll Requirements; '
+                        'then the payroll can be released.',
+                  ],
+                ),
+              ],
+              if (outsiders.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _PayrollNotice(
+                  icon: Icons.person_add_alt_outlined,
+                  color: AppTheme.amber500,
+                  title:
+                      '${outsiders.length} not in the approved payroll',
+                  lines: [
+                    '${outsiders.length} Student Assistant(s) have hours in '
+                        "this period but weren't approved with the others. "
+                        'Release pays only those approved; these need their '
+                        'requirements checked and their own approval.',
+                  ],
+                ),
+              ],
+              if (pastTerm) ...[
+                const SizedBox(height: 12),
+                _PayrollNotice(
+                  icon: Icons.date_range_outlined,
+                  color: AppTheme.amber500,
+                  title: 'These dates go past the term',
+                  lines: [
+                    'The $_semester runs ${_shortDate(termStart)} – '
+                        '${_shortDate(termEnd)}. The Head\'s requirement '
+                        'checks cover those dates only, so hours outside '
+                        'them may need a DTR the Head hasn\'t checked.',
+                  ],
+                ),
+              ],
               if (held.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 _HeldUpCard(held: held),
@@ -982,6 +1061,10 @@ class _PayrollScreenState extends State<PayrollScreen> {
     required double readyTotal,
     required double approvedTotal,
     required bool hasSavedSheet,
+    required List<({PayrollRecord record, PayrollRequirement requirement})>
+    blockers,
+    required int approvedInPeriod,
+    required String? filters,
   }) {
     Widget spinner() => const SizedBox(
       width: 15,
@@ -1027,13 +1110,26 @@ class _PayrollScreenState extends State<PayrollScreen> {
       style: filled(AppTheme.maroon),
     );
     final releaseButton = ElevatedButton.icon(
-      onPressed: (_busyAction != null || approved.isEmpty)
+      onPressed:
+          (_busyAction != null || approved.isEmpty || blockers.isNotEmpty)
           ? null
-          : () => _confirmRelease(context, state, approved),
+          : () => _confirmRelease(
+              context,
+              state,
+              approved,
+              approvedInPeriod: approvedInPeriod,
+              filters: filters,
+            ),
       icon: releasing
           ? spinner()
           : const Icon(Icons.payments_outlined, size: 17),
-      label: Text(releasing ? 'Releasing...' : 'Release'),
+      label: Text(
+        releasing
+            ? 'Releasing...'
+            : filters != null && approved.isNotEmpty
+            ? 'Release ${approved.length} shown'
+            : 'Release',
+      ),
       style: filled(AppTheme.emerald500),
     );
 
@@ -1112,7 +1208,9 @@ class _PayrollScreenState extends State<PayrollScreen> {
       tint: AppTheme.emerald500,
       label: 'To release',
       amount: approvedTotal,
-      note: '${approved.length} approved',
+      note: blockers.isNotEmpty
+          ? 'Held: a requirement was returned'
+          : '${approved.length} approved',
       button: releaseButton,
     );
 
@@ -2413,4 +2511,72 @@ class _PayrollRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A tinted notice under the payroll summary: why Release is held, who
+/// isn't in the approved payroll, or dates past the term.
+class _PayrollNotice extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final List<String> lines;
+
+  const _PayrollNotice({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.lines,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.07),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: color.withValues(alpha: 0.35)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.slate800,
+                ),
+              ),
+              for (final line in lines) ...[
+                const SizedBox(height: 4),
+                Text(
+                  line,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: AppTheme.slate700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// "Aug 1, 2026".
+String _shortDate(DateTime d) {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${months[d.month - 1]} ${d.day}, ${d.year}';
 }

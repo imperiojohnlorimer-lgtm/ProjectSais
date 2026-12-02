@@ -581,6 +581,68 @@ extension AppStatePayroll on AppState {
     return (count, total);
   }
 
+  /// Requirements of students already approved for [start]–[endInclusive]
+  /// (not yet released) that aren't checked any more: the Head returned or
+  /// unchecked one after the approval. Like a paper bundle sent back over
+  /// one wrong document, nobody in that period is released until each is
+  /// checked again.
+  List<({PayrollRecord record, PayrollRequirement requirement})>
+  approvedPayrollBlockers(DateTime start, DateTime endInclusive) {
+    final isoStart = _isoDate(start);
+    final isoEnd = _isoDate(endInclusive);
+    return _approvedBlockers(
+      payrollRecords.where(
+        (p) =>
+            p.status == 'Approved' &&
+            p.periodStart == isoStart &&
+            p.periodEnd == isoEnd,
+      ),
+    );
+  }
+
+  List<({PayrollRecord record, PayrollRequirement requirement})>
+  _approvedBlockers(Iterable<PayrollRecord> records) {
+    final studentsByUserId = {
+      for (final s in students)
+        if (s.userId != null) s.userId!: s,
+    };
+    final studentsByEmail = {
+      for (final s in students) s.email.trim().toLowerCase(): s,
+    };
+    final checks = {for (final c in payrollChecks) c.studentId: c};
+    final blockers = <({PayrollRecord record, PayrollRequirement requirement})>[];
+    for (final record in records) {
+      final user = users.where((u) => u.id == record.studentId).firstOrNull;
+      if (user == null) continue;
+      final identity = _payrollIdentityFor(
+        user,
+        studentsByUserId: studentsByUserId,
+        studentsByEmail: studentsByEmail,
+      );
+      for (final requirement in _payrollRequirementsFor(
+        user,
+        ids: identity.ids,
+        names: identity.names,
+        breakdown: record.monthlyBreakdown,
+        termLabel: record.periodLabel,
+        check: checks[user.id],
+      )) {
+        if (!requirement.isChecked) {
+          blockers.add((record: record, requirement: requirement));
+        }
+      }
+    }
+    return blockers;
+  }
+
+  /// "Ana Reyes's DTR (October 2026) was returned after approval."
+  static String payrollBlockerText(
+    ({PayrollRecord record, PayrollRequirement requirement}) blocker,
+  ) =>
+      "${blocker.record.studentName}'s ${blocker.requirement.label} "
+      '${blocker.requirement.isReturned ? 'was returned' : 'is no longer checked'} '
+      'after approval.';
+
   /// Administrators release payroll: marks each 'Approved' record in
   /// [approved] — what the Admin sees listed, filters and all — as
   /// 'Released' (the actual payout moment) and notifies each Student
@@ -589,6 +651,21 @@ extension AppStatePayroll on AppState {
     List<PayrollRecord> approved,
   ) async {
     _requirePayrollData();
+    // The whole approved period waits while any requirement in it was
+    // returned after approval, whatever the filters show.
+    final periods = {for (final p in approved) '${p.periodStart}|${p.periodEnd}'};
+    final blockers = _approvedBlockers(
+      payrollRecords.where(
+        (p) =>
+            p.status == 'Approved' &&
+            periods.contains('${p.periodStart}|${p.periodEnd}'),
+      ),
+    );
+    if (blockers.isNotEmpty) {
+      throw StateError(
+        'Release is held: ${AppStatePayroll.payrollBlockerText(blockers.first)}',
+      );
+    }
     _firestoreService ??= FirestoreService();
     final today = _formattedToday();
     var count = 0;

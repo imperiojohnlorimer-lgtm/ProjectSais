@@ -226,7 +226,14 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
 
 The Head checks each Student Assistant's payroll requirements
 (`payrollChecks/{id}`); the Admin can approve a term's payroll only when
-everyone in it is Ready. A Student Assistant reads only their own
+everyone in it is Ready. After approval, a requirement of an approved
+student that is returned or unchecked holds the **whole** release
+(`approvedPayrollBlockers`, checked in `releasePayroll` too); people with
+hours who weren't approved only get a warning. Release follows the
+filters and its dialog names them. When the Head's checks leave nobody not
+ready, each Admin gets "Payroll Ready to Approve" once per term
+(`_tellAdminsIfPayrollReady`, fixed id, quiet). Dates past the term show a
+warning. A Student Assistant reads only their own
 `payrollChecks` document and own `payrollRecords` (live listeners in
 `_startLiveData`); `AppState.myPay` feeds the dashboard's My Pay card.
 The same dashboard's My Office card shows the office(s) the Student

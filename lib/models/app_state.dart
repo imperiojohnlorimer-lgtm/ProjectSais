@@ -240,6 +240,10 @@ class AppState extends ChangeNotifier {
   /// them, so an unrelated profile change doesn't re-read every claim.
   String? _syncedStudentIds;
 
+  /// "Payroll ready" notices this session already sent (term and Admin), so
+  /// the Head's next check doesn't send them again.
+  final _payrollReadyTold = <String>{};
+
   /// The supervisors' names and pictures as [syncSupervisorCards] last
   /// reconciled them with their cards.
   String? _syncedSupervisorCards;
@@ -2327,6 +2331,8 @@ class AppState extends ChangeNotifier {
     notifications = [];
     documents = [];
     _deletedAccounts = [];
+    _profileDocsByEmail = {};
+    _payrollReadyTold.clear();
     _myRosterIds = {};
     supervisorAvatars = {};
     _syncedSupervisorCards = null;
@@ -2722,6 +2728,22 @@ class AppState extends ChangeNotifier {
   /// clear ([_cleanUpDeletedAccounts]).
   List<User> _deletedAccounts = [];
 
+  /// Every live (not deleted) profile document, by email, lowercased. The
+  /// roster shows one account per email ([_setUsers] merges them), but an
+  /// older profile left from a re-registration may still hold a Student
+  /// ID: clearing or deleting must reach it too. Admin and Head sessions.
+  Map<String, List<User>> _profileDocsByEmail = {};
+
+  /// The profile documents [user]'s email is on, [user]'s own first.
+  List<User> _profileDocsOf(User user) {
+    final docs = _profileDocsByEmail[user.email.trim().toLowerCase()];
+    if (docs == null || docs.isEmpty) return [user];
+    return [
+      ...docs.where((d) => d.id == user.id),
+      ...docs.where((d) => d.id != user.id),
+    ];
+  }
+
   /// [_setUsers] for a full roster from Firestore (the one place that knows
   /// which accounts are deleted).
   void _setAllUsers(List<User> all) {
@@ -2729,6 +2751,14 @@ class AppState extends ChangeNotifier {
       for (final u in all)
         if (u.isDeleted) u,
     ];
+    final byEmail = <String, List<User>>{};
+    for (final u in all) {
+      if (u.isDeleted) continue;
+      final key = u.email.trim().toLowerCase();
+      if (key.isEmpty) continue;
+      byEmail.putIfAbsent(key, () => []).add(u);
+    }
+    _profileDocsByEmail = byEmail;
     _setUsers(all);
   }
 
@@ -5292,7 +5322,14 @@ class AppState extends ChangeNotifier {
   /// Saves [n] under [id] when given (one that must only ever be sent once),
   /// else under a new random id, and has it pushed to the recipient's
   /// devices unless [push] is off.
-  void _addNotification(AppNotification n, {String? id, bool push = true}) {
+  /// [quiet]: a notice sent once under a fixed [id] (a second try is
+  /// refused by the rules); a failure isn't reported to the sender.
+  void _addNotification(
+    AppNotification n, {
+    String? id,
+    bool push = true,
+    bool quiet = false,
+  }) {
     // The local copy gets the id the saved one will have, so marking it read
     // or deleting it before the live feed catches up reaches the saved one.
     id ??= _newDocId();
@@ -5328,7 +5365,7 @@ class AppState extends ChangeNotifier {
           ];
           if (!_disposed) {
             notifyListeners();
-            if (!_problemNotices.isClosed) {
+            if (!quiet && !_problemNotices.isClosed) {
               _problemNotices.add(
                 '"${n.title}" could not be sent. Tell the person yourself, '
                 'or try the action again.',
@@ -5532,6 +5569,8 @@ class AppState extends ChangeNotifier {
       ('attendance', 'Student Assistant') => 'attendance',
       // A returned or missing DTR is sent again from there.
       ('payroll_requirement', 'Supervisor') => 'dtr_accomplishment_report',
+      // "Payroll ready to approve": the Admin's Payroll page.
+      ('payroll', 'Admin') => 'payroll',
       // A student's answer about continuing next term: the Rehiring page.
       ('rehire', 'Head') => 'rehiring',
       // Class schedules: the Head decides on Schedule Requests; the others
@@ -7525,13 +7564,39 @@ class AppState extends ChangeNotifier {
       debugPrint('Failed to delete account $id: $error');
       return false;
     }
-    final idKey = studentIdKey(user.studentId);
-    if (idKey != null) {
+    // An older profile of the same email (a re-registration) shows its ID
+    // on this account: it gives it up too. Its own reservation, as this
+    // one's, is freed while it still names that document.
+    final twins = [
+      for (final doc in _profileDocsOf(user))
+        if (doc.id != id && (doc.studentId ?? '').trim().isNotEmpty) doc,
+    ];
+    for (final twin in twins) {
       try {
-        await _firestoreService!.releaseStudentIdOf(idKey, id);
+        await _firestoreService!.updateUserFields(twin.id, {
+          'studentId': FieldValue.delete(),
+          'studentIdVerifiedAt': FieldValue.delete(),
+          'studentIdVerifiedBy': FieldValue.delete(),
+        });
       } catch (error) {
-        // The roster sync frees it later.
-        debugPrint('Failed to free Student ID $idKey: $error');
+        debugPrint('Failed to clear the ID of ${twin.id}: $error');
+      }
+    }
+    // Any of them may hold the reservation (the roster sync reserves the
+    // ID shown for the account it shows).
+    final holders = {id, for (final t in twins) t.id};
+    final keys = {
+      for (final doc in [user, ...twins])
+        if (studentIdKey(doc.studentId) case final key?) key,
+    };
+    for (final idKey in keys) {
+      for (final holder in holders) {
+        try {
+          await _firestoreService!.releaseStudentIdOf(idKey, holder);
+        } catch (error) {
+          // The roster sync frees it later.
+          debugPrint('Failed to free Student ID $idKey: $error');
+        }
       }
     }
 

@@ -92,11 +92,59 @@ extension AppStatePayrollRequirements on AppState {
   Future<void> checkPayrollRequirement(
     PayrollRecord row,
     PayrollRequirement requirement,
-  ) => _savePayrollMark(
-    row,
-    requirement.key,
-    _payrollMark(PayrollCheckMark.checked, requirement),
-  );
+  ) async {
+    await _savePayrollMark(
+      row,
+      requirement.key,
+      _payrollMark(PayrollCheckMark.checked, requirement),
+    );
+    _tellAdminsIfPayrollReady(row.periodLabel);
+  }
+
+  /// Tells every Admin, once per term, when the Head's checks leave nobody
+  /// in [termLabel]'s payroll ("1st Semester, AY 2026-2027") not ready and
+  /// someone ready to be paid. Built over the term's usual dates, as the
+  /// Head's Payroll Requirements page is.
+  void _tellAdminsIfPayrollReady(String termLabel) {
+    if (role != 'Head') return;
+    final match = RegExp(
+      r'^(.+), AY (\d{4}-\d{4})$',
+    ).firstMatch(termLabel.trim());
+    if (match == null) return;
+    final start = RehireRecord.termStart(match.group(2)!, match.group(1)!);
+    final end = RehireRecord.termEnd(match.group(2)!, match.group(1)!);
+    if (start == null || end == null) return;
+    final preview = buildPayrollPreview(
+      start: start,
+      endInclusive: end,
+      periodLabel: termLabel,
+    );
+    if (preview.any((p) => p.status == 'Incomplete') ||
+        !preview.any((p) => p.status == 'Ready')) {
+      return;
+    }
+    final term = termLabel.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    for (final admin in users) {
+      if (admin.role != 'Admin' || admin.status == 'Archived') continue;
+      final id = 'payroll_ready_${term}_${admin.id}';
+      if (!_payrollReadyTold.add(id)) continue;
+      _addNotification(
+        AppNotification(
+          id: '',
+          userId: admin.id,
+          title: 'Payroll Ready to Approve',
+          message:
+              'All payroll requirements for $termLabel are checked. The '
+              'payroll can be approved.',
+          type: 'payroll',
+          createdAt: _formattedToday(),
+        ),
+        id: id,
+        // Sent once per term: a later session's second try is refused.
+        quiet: true,
+      );
+    }
+  }
 
   /// Head: undoes a check or a return; [requirement] waits again.
   Future<void> clearPayrollRequirement(
@@ -175,6 +223,7 @@ extension AppStatePayrollRequirements on AppState {
           '"${exclusion.reason}".',
     );
     _notify();
+    _tellAdminsIfPayrollReady(row.periodLabel);
   }
 
   /// Head: puts [row]'s student back in their term's payroll.
@@ -197,6 +246,7 @@ extension AppStatePayrollRequirements on AppState {
       'The Head put you back in the ${row.periodLabel} payroll.',
     );
     _notify();
+    _tellAdminsIfPayrollReady(row.periodLabel);
   }
 
   /// Head: tells each student in [rows] still holding up the payroll, and

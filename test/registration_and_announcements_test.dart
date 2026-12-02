@@ -348,6 +348,65 @@ void main() {
       expect(fake.claims, {'23B0626': 'u1'});
     });
 
+    group('an older profile of the same email', () {
+      // A re-registration left an older profile document with the same
+      // email; the roster shows one account, with the old one's ID.
+      final admin = _person('a1', 'Ana Admin', role: 'Admin');
+      final current = User(
+        id: 'u_new',
+        name: 'Juan Cruz',
+        email: 'juan@example.com',
+        role: 'Student Assistant',
+      );
+      final older = User(
+        id: 'u_old',
+        name: 'Juan Cruz',
+        email: 'juan@example.com',
+        role: 'Student',
+        studentId: '21B1234',
+      );
+
+      Future<void> signInWithTwins() async {
+        fake.claims = {'21B1234': 'u_old'};
+        fake.profiles
+          ..['u_new'] = current
+          ..['u_old'] = older;
+        state.currentUser = admin;
+        await state.init();
+        fake.list('users').add([
+          admin.toJson(),
+          current.toJson(),
+          older.toJson(),
+        ]);
+        await _settle();
+        await _settle();
+      }
+
+      test('clearing the ID clears it on the older profile too', () async {
+        await signInWithTwins();
+        final shown = state.unverifiedStudentIdAccounts.single;
+        expect(shown.studentId, '21B1234');
+
+        expect(await state.clearUnverifiedStudentIds([shown.id]), isNull);
+        expect(fake.clearedStudentIds, contains('u_old'));
+        expect(fake.claims, isEmpty);
+      });
+
+      test('deleting the account frees the older profile\'s ID', () async {
+        await signInWithTwins();
+        final shown = state.users.firstWhere((u) => u.email == current.email);
+
+        expect(await state.deleteManagedUser(shown.id), isTrue);
+        expect(fake.claims, isEmpty);
+        expect(
+          fake.profileFieldWrites.any(
+            (w) => w.id == 'u_old' && w.fields.containsKey('studentId'),
+          ),
+          isTrue,
+        );
+      });
+    });
+
     test("an unchanged roster doesn't re-read the reservations", () async {
       final admin = _person('a1', 'Ana Admin', role: 'Admin');
       state.currentUser = admin;

@@ -290,22 +290,36 @@ extension AppStateApplicationsAndFolders on AppState {
   /// are skipped). Returns a problem to show, or null when done.
   Future<String?> clearUnverifiedStudentIds(Iterable<String> userIds) async {
     final wanted = userIds.toSet();
-    final ids = [
+    final accounts = [
       for (final u in unverifiedStudentIdAccounts)
-        if (wanted.contains(u.id)) u.id,
+        if (wanted.contains(u.id)) u,
     ];
-    if (ids.isEmpty) return null;
-    // Taken before the save: a live roster may deliver the cleared profiles
-    // before it returns, and they'd no longer be listed.
+    if (accounts.isEmpty) return null;
+    final ids = [for (final u in accounts) u.id];
+    // Each account's profile documents with an unverified ID: an older one
+    // of the same email (a re-registration) may be where the ID shown
+    // really is. Taken before the save: a live roster may deliver the
+    // cleared profiles before it returns.
+    final docs = [
+      for (final u in accounts)
+        for (final doc in _profileDocsOf(u))
+          if (doc.studentIdVerifiedAt == null &&
+              (doc.id == u.id || (doc.studentId ?? '').trim().isNotEmpty))
+            doc,
+    ];
+    final docIds = {for (final d in docs) d.id}.toList();
+    // Any of the account's documents may hold the reservation (the roster
+    // sync reserves the ID shown for the account it shows).
     final reserved = [
-      for (final u in unverifiedStudentIdAccounts)
-        if (wanted.contains(u.id))
-          if (AppState.studentIdKey(u.studentId) case final key?)
-            (holder: u.id, key: key),
+      for (final u in accounts)
+        for (final d in _profileDocsOf(u))
+          if (AppState.studentIdKey(d.studentId) case final key?)
+            for (final holder in {u.id, for (final o in _profileDocsOf(u)) o.id})
+              (holder: holder, key: key),
     ];
     try {
       _firestoreService ??= FirestoreService();
-      await _firestoreService!.clearStudentIds(ids);
+      await _firestoreService!.clearStudentIds(docIds);
     } catch (error) {
       return 'Could not clear the Student IDs: $error';
     }
