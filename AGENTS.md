@@ -112,6 +112,10 @@ Students apply **to be a Student Assistant**, never to an office.
    **"Student ID checked"** (`markStudentIdChecked`; `updateApplicationStatus`
    refuses otherwise). Approval writes the ID to the profile, verified and
    reserved in `studentIds`, in one transaction (`verifyStudentId`).
+   Deleting an account (`deleteManagedUser`) and the Admin's "Clear
+   unverified Student IDs" free the ID at once (`releaseStudentIdOf`, only
+   while it still names that account); the Admin/Head roster sync frees any
+   a deleted account still holds. A deleted account clashes with nobody.
 5. The **interview and assessment form** decides it: Highly Recommended or
    Recommended → `Approved`; With Reservations or Not Recommended →
    `Waitlisted` (the Head can still "Approve Anyway"). Approved makes them

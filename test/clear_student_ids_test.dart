@@ -62,6 +62,8 @@ void main() {
     final problem = await state.clearUnverifiedStudentIds(['s2', 's1', 's4']);
     expect(problem, isNull);
     expect(store.clearedStudentIds, ['s2']);
+    // Freed at once, so the ID can be used again straight away.
+    expect(store.releasedStudentIds, [(key: '23B0002', holder: 's2')]);
     final ben = state.users.firstWhere((u) => u.id == 's2');
     expect(ben.studentId, isNull);
     expect(state.users.firstWhere((u) => u.id == 's1').studentId, '23B0001');

@@ -566,7 +566,7 @@ void main() {
       },
     );
 
-    test('studentIdClashFor detects deleted account studentId', () async {
+    test('studentIdClashFor ignores a deleted account', () async {
       state.currentUser = User(
         id: 'h1',
         name: 'Head User',
@@ -597,7 +597,8 @@ void main() {
       );
 
       final clash = state.studentIdClashFor(app);
-      expect(clash, 'Deleted Student (a deleted account)');
+      // Deleting an account gives its Student ID up.
+      expect(clash, isNull);
     });
 
     test(

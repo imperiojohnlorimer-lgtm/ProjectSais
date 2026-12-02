@@ -88,6 +88,13 @@ class _FakeFirestore extends FirestoreService with AccountWrites {
   Future<Map<String, String>> getStudentIdClaims() async => {...claims};
 
   @override
+  Future<bool> releaseStudentIdOf(String key, String holder) async {
+    if (claims[key] != holder) return false;
+    claims.remove(key);
+    return true;
+  }
+
+  @override
   Future<bool> releaseOrphanStudentIdClaim(String key, String holder) async {
     if (claims[key] != holder || profileDocs.contains(holder)) return false;
     claims.remove(key);
@@ -303,8 +310,8 @@ void main() {
       });
     });
 
-    test('a reservation whose account has no profile is freed; a deleted '
-        "account's is kept", () async {
+    test('a reservation whose account has no profile is freed, and so is '
+        "a deleted account's", () async {
       final admin = _person('a1', 'Ana Admin', role: 'Admin');
       fake.claims = {
         // Its profile was removed without freeing the ID.
@@ -338,7 +345,7 @@ void main() {
       await _settle();
       await _settle();
 
-      expect(fake.claims, {'23B0626': 'u1', '24B0001': 'u_deleted'});
+      expect(fake.claims, {'23B0626': 'u1'});
     });
 
     test("an unchanged roster doesn't re-read the reservations", () async {

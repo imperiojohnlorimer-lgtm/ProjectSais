@@ -1260,6 +1260,20 @@ class FirestoreService {
 
   Future<void> releaseStudentId(String key) => _studentIds.doc(key).delete();
 
+  /// Frees the Student ID [key] if it still names [holder] (a deleted
+  /// account, or one whose ID the Admin cleared). Read and delete happen in
+  /// one transaction, so a claim that changed hands is left alone. Returns
+  /// whether it freed the ID. Admin and Head only.
+  Future<bool> releaseStudentIdOf(String key, String holder) {
+    final claim = _studentIds.doc(key);
+    return _db.runTransaction((transaction) async {
+      final current = (await transaction.get(claim)).data()?['uid'];
+      if (current != holder) return false;
+      transaction.delete(claim);
+      return true;
+    });
+  }
+
   /// Frees the Student ID [key] if it still names [holder] and [holder] has
   /// no profile at all (a registration whose profile was removed without its
   /// reservation). Read and delete happen in one transaction, so a claim
@@ -1309,8 +1323,8 @@ class FirestoreService {
   }
 
   /// Removes the Student ID (and any check mark) from each account in
-  /// [uids], in batches. The Admin's. Their reservations are freed by the
-  /// roster sync once the profiles change.
+  /// [uids], in batches. The Admin's. The caller frees their reservations
+  /// ([releaseStudentIdOf]); the roster sync catches any it missed.
   Future<void> clearStudentIds(List<String> uids) async {
     for (var i = 0; i < uids.length; i += 500) {
       final batch = _db.batch();

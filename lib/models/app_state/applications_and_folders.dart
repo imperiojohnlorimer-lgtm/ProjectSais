@@ -301,6 +301,18 @@ extension AppStateApplicationsAndFolders on AppState {
     } catch (error) {
       return 'Could not clear the Student IDs: $error';
     }
+    // Free their reservations now, so the ID can be used straight away
+    // (the roster sync would only catch up later).
+    for (final u in unverifiedStudentIdAccounts) {
+      if (!ids.contains(u.id)) continue;
+      final key = AppState.studentIdKey(u.studentId);
+      if (key == null) continue;
+      try {
+        await _firestoreService!.releaseStudentIdOf(key, u.id);
+      } catch (error) {
+        debugPrint('Failed to free Student ID $key: $error');
+      }
+    }
     final cleared = ids.toSet();
     users = [
       for (final u in users)
@@ -314,18 +326,22 @@ extension AppStateApplicationsAndFolders on AppState {
 
   /// Another account holding [app]'s Student ID, by name, or null: on a
   /// profile in the roster, or on another application this year. Shown on
-  /// the Head's card, and approval refuses it.
+  /// the Head's card, and approval refuses it. A deleted account holds no
+  /// ID (deleting it gave the ID up), nor do its applications.
   String? studentIdClashFor(Application app) {
     final key = AppState.studentIdKey(app.studentNumber);
     if (key == null) return null;
-    for (final user in [...users, ..._deletedAccounts]) {
+    final deleted = {for (final u in _deletedAccounts) u.id};
+    for (final user in users) {
       if (user.id != app.applicantId &&
+          !user.isDeleted &&
           AppState.studentIdKey(user.studentId) == key) {
-        return user.isDeleted ? '${user.name} (a deleted account)' : user.name;
+        return user.name;
       }
     }
     for (final other in currentApplications) {
       if (other.applicantId != app.applicantId &&
+          !deleted.contains(other.applicantId) &&
           other.status != Application.rejected &&
           AppState.studentIdKey(other.studentNumber) == key) {
         return '${other.applicantName} (another application)';

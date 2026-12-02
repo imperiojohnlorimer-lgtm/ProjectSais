@@ -32,6 +32,15 @@ mixin AccountWrites on FirestoreService {
   /// Accounts whose Student ID [clearStudentIds] removed, in order.
   final clearedStudentIds = <String>[];
 
+  /// Student IDs freed for an account, in order (studentIds reservations).
+  final releasedStudentIds = <({String key, String holder})>[];
+
+  @override
+  Future<bool> releaseStudentIdOf(String key, String holder) async {
+    releasedStudentIds.add((key: key, holder: holder));
+    return true;
+  }
+
   @override
   Future<void> clearStudentIds(List<String> uids) async {
     if (failAccountWrites) throw Exception('permission-denied');

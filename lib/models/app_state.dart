@@ -5402,8 +5402,10 @@ class AppState extends ChangeNotifier {
   /// reservations existed get theirs (so a newcomer can't register the
   /// same ID), and an ID the Admin changed on a profile frees the old one.
   /// A reservation whose account has no profile at all is freed (checked
-  /// against Firestore, so a registration newer than this list keeps its);
-  /// a deleted account keeps its reservation.
+  /// against Firestore, so a registration newer than this list keeps its),
+  /// and so is a deleted account's: it can't sign in, and the real owner
+  /// may need the ID. The Admin's session also takes the ID off deleted
+  /// profiles that still carry one (from before deleting freed it).
   Future<void> _syncStudentIdClaims() async {
     final fs = _firestoreService;
     if (fs == null) return;
@@ -5417,15 +5419,29 @@ class AppState extends ChangeNotifier {
     try {
       final claims = await fs.getStudentIdClaims();
       // A reservation whose account has no profile at all (removed without
-      // freeing it) would block the real owner for good. A deleted account
-      // keeps its profile, marked deleted, and its ID stays reserved.
+      // freeing it), or a deleted one, would block the real owner for good.
       final deletedIds = {for (final u in _deletedAccounts) u.id};
-      for (final MapEntry(key: id, value: holder) in claims.entries.toList()) {
-        if (keyOf.containsKey(holder) || deletedIds.contains(holder)) continue;
-        try {
-          if (await fs.releaseOrphanStudentIdClaim(id, holder)) {
-            claims.remove(id);
+      if (role == 'Admin') {
+        for (final gone in _deletedAccounts) {
+          if ((gone.studentId ?? '').trim().isEmpty) continue;
+          try {
+            await fs.updateUserFields(gone.id, {
+              'studentId': FieldValue.delete(),
+              'studentIdVerifiedAt': FieldValue.delete(),
+              'studentIdVerifiedBy': FieldValue.delete(),
+            });
+          } catch (error) {
+            debugPrint('Failed to clear the deleted account\'s ID: $error');
           }
+        }
+      }
+      for (final MapEntry(key: id, value: holder) in claims.entries.toList()) {
+        if (keyOf.containsKey(holder)) continue;
+        try {
+          final freed = deletedIds.contains(holder)
+              ? await fs.releaseStudentIdOf(id, holder)
+              : await fs.releaseOrphanStudentIdClaim(id, holder);
+          if (freed) claims.remove(id);
         } catch (error) {
           debugPrint('Failed to free Student ID $id: $error');
           // Try again on the next roster update.
@@ -7499,17 +7515,34 @@ class AppState extends ChangeNotifier {
       await _firestoreService!.updateUserFields(id, {
         'status': 'Archived',
         'deleted': true,
+        // A deleted account can't sign in, so it gives its Student ID up:
+        // the real owner may register and apply with it again.
+        'studentId': FieldValue.delete(),
+        'studentIdVerifiedAt': FieldValue.delete(),
+        'studentIdVerifiedBy': FieldValue.delete(),
       });
     } catch (error) {
       debugPrint('Failed to delete account $id: $error');
       return false;
+    }
+    final idKey = studentIdKey(user.studentId);
+    if (idKey != null) {
+      try {
+        await _firestoreService!.releaseStudentIdOf(idKey, id);
+      } catch (error) {
+        // The roster sync frees it later.
+        debugPrint('Failed to free Student ID $idKey: $error');
+      }
     }
 
     // A Head may remove the roster records now; an Admin's delete leaves
     // them to the Head's session.
     if (role == 'Head') await _removeStudentRecordsOf(user);
     users = users.where((u) => u.id != id).toList();
-    _deletedAccounts = [..._deletedAccounts, user];
+    _deletedAccounts = [
+      ..._deletedAccounts,
+      user.copyWith(clearStudentId: true, clearStudentIdVerification: true),
+    ];
     notifyListeners();
     return true;
   }
