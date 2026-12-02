@@ -41,6 +41,11 @@ class MyPaySummary {
   /// its amount is shown instead of an estimate.
   final bool monthAlreadyInPayroll;
 
+  /// The term so far, as the payroll pays it: "1st Semester, AY 2026-2027"
+  /// and its hours, each month capped at [maximumHours].
+  final String semesterLabel;
+  final double semesterPayableHours;
+
   const MyPaySummary({
     required this.monthLabel,
     required this.hoursThisMonth,
@@ -50,6 +55,8 @@ class MyPaySummary {
     double? payHoursThisMonth,
     this.leftOut = false,
     this.monthAlreadyInPayroll = false,
+    this.semesterLabel = '',
+    this.semesterPayableHours = 0,
   }) : payHoursThisMonth = payHoursThisMonth ?? hoursThisMonth;
 
   double get minimumHours => PayrollRecord.minimumMonthlyHours;
@@ -67,6 +74,11 @@ class MyPaySummary {
   /// estimate: the amount is fixed when the Admin approves the payroll.
   double get estimatedPay => payableHoursThisMonth * PayrollRecord.ratePerHour;
   bool get showsEstimate => !leftOut && !monthAlreadyInPayroll;
+
+  /// What the term's hours so far come to at the payroll rate: the payroll
+  /// covers the whole semester, the month is only part of it.
+  double get estimatedSemesterPay =>
+      semesterPayableHours * PayrollRecord.ratePerHour;
   int get returnedCount => items.where((i) => i.isReturned).length;
   int get checkedCount => items.where((i) => i.isChecked).length;
 }
@@ -95,11 +107,23 @@ extension AppStateMyPay on AppState {
       'December',
     ];
     final today = philippineClock();
+    final termStart = RehireRecord.termStart(academicYear, academicSemester);
+    final termEnd = RehireRecord.termEnd(academicYear, academicSemester);
+    // The term's hours by month, as payroll counts them.
+    final termMonths = <int, double>{};
     var hours = 0.0;
     var payHours = 0.0;
     for (final record in filteredAttendance) {
       if (!record.countsTowardPay) continue;
       final day = _parseFormattedDate(record.date);
+      if (day != null &&
+          termStart != null &&
+          termEnd != null &&
+          !day.isBefore(termStart) &&
+          !day.isAfter(termEnd)) {
+        final key = day.year * 12 + day.month;
+        termMonths[key] = (termMonths[key] ?? 0) + (record.totalHours ?? 0);
+      }
       if (day == null || day.year != today.year || day.month != today.month) {
         continue;
       }
@@ -176,6 +200,11 @@ extension AppStateMyPay on AppState {
           null,
       monthAlreadyInPayroll: mine.any(
         (p) => (p.status == 'Approved' || p.status == 'Released') && covers(p),
+      ),
+      semesterLabel: RehireRecord.termLabelFor(academicYear, academicSemester),
+      semesterPayableHours: termMonths.values.fold<double>(
+        0,
+        (sum, h) => sum + h.clamp(0, PayrollRecord.maximumMonthlyHours),
       ),
     );
   }

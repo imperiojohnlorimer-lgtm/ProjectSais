@@ -518,6 +518,30 @@ class _MyPayCard extends StatelessWidget {
               'The final amount is set when the payroll is approved.',
               style: const TextStyle(fontSize: 11.5, color: AppTheme.slate500),
             ),
+            if (pay.semesterLabel.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                'This semester so far: '
+                '₱${pay.estimatedSemesterPay.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.slate800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${pay.semesterPayableHours.toStringAsFixed(2)} hours in the '
+                '${pay.semesterLabel} (at most '
+                '${pay.maximumHours.toStringAsFixed(0)} a month) × '
+                '₱${PayrollRecord.ratePerHour.toStringAsFixed(2)}. The payroll '
+                'pays the whole semester at once.',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppTheme.slate500,
+                ),
+              ),
+            ],
           ] else if (pay.leftOut) ...[
             const SizedBox(height: 10),
             const Text(

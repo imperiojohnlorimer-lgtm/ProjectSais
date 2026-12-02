@@ -328,6 +328,39 @@ void main() {
       );
     });
 
+    testWidgets('adds up the semester so far, each month capped at 40', (
+      tester,
+    ) async {
+      AttendanceRecord on(String id, String date, double hours) =>
+          AttendanceRecord(
+            id: id,
+            studentName: 'Juan dela Cruz',
+            studentId: 'u_1',
+            date: date,
+            timeIn: '8:00 AM',
+            timeOut: '11:00 AM',
+            totalHours: hours,
+          );
+      await pumpDashboard(
+        tester,
+        'Student Assistant',
+        const Size(1440, 2400),
+        attendance: [
+          on('s1', 'Sep 10, 2026', 30),
+          on('s2', 'Sep 11, 2026', 15),
+          on('o1', 'Oct 8, 2026', 5),
+          // Before the semester: not counted.
+          on('j1', 'Jul 20, 2026', 8),
+        ],
+      );
+      // September counts 40 of 45, October 5.
+      expect(find.text('This semester so far: ₱1125.00'), findsOneWidget);
+      expect(
+        find.textContaining('45.00 hours in the 1st Semester, AY 2026-2027'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('estimates pay for at most 40 hours a month', (tester) async {
       await pumpDashboard(
         tester,
