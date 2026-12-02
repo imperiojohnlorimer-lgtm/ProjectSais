@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
-import '../../services/supabase_storage_service.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/document_preview.dart';
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only screen: check each Student Assistant's payroll requirements
@@ -1335,25 +1334,20 @@ class _RequirementTileState extends State<_RequirementTile> {
       'Not sent yet. The supervisor sends it from DTR/Accomplishment Report.',
   };
 
+  /// Shows [file] in the preview (pictures, PDFs and Word files are drawn
+  /// here; Download is in the preview).
   Future<void> _open(PayrollRequirementFile file) async {
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _opening = file.ref);
     try {
-      final url = await SupabaseStorageService.instance.openableUrl(
-        path: file.storagePath,
+      await showDocumentPreview(
+        context,
+        fileName: previewFileName(
+          file.name,
+          storagePath: file.storagePath,
+          storedUrl: file.downloadUrl,
+        ),
+        storagePath: file.storagePath,
         storedUrl: file.downloadUrl,
-      );
-      if (url == null) throw Exception('No file is attached.');
-      final opened = await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
-      if (!opened) throw Exception('The browser could not open the file.');
-    } catch (e) {
-      AppSnackBar.showWithMessenger(
-        messenger,
-        'Could not open ${file.name}: $e',
-        type: SnackType.error,
       );
     } finally {
       if (mounted) setState(() => _opening = null);

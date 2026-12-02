@@ -131,7 +131,7 @@ void main() {
     await tester.tap(find.text('Charlie A. Matining'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('View'), findsOneWidget);
     await tester.tap(find.text('Mark as reviewed'));
     await tester.pumpAndSettle();
     expect(store.reviewed['f1'], isTrue);

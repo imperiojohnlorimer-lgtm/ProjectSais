@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
-import '../../services/supabase_storage_service.dart';
-import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/document_preview.dart';
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only screen listing everything supervisors have forwarded — approved
@@ -514,25 +512,21 @@ class _ForwardTileState extends State<_ForwardTile> {
   // The saved downloadUrl is a signed link that expires after an hour, so
   // a fresh one is signed every time: from storagePath, or for older
   // forwards saved without one, from the path inside the saved link.
+  // Shown in the preview first (Word files, PDFs and pictures are drawn
+  // in SAIS); Download is in the preview. The file is fetched fresh, so the
+  // saved link expiring doesn't matter.
   Future<void> _download() async {
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _opening = true);
     try {
-      final url = await SupabaseStorageService.instance.openableUrl(
-        path: item.storagePath,
+      await showDocumentPreview(
+        context,
+        fileName: previewFileName(
+          item.fileName,
+          storagePath: item.storagePath,
+          storedUrl: item.downloadUrl,
+        ),
+        storagePath: item.storagePath,
         storedUrl: item.downloadUrl,
-      );
-      if (url == null) throw Exception('No file is attached.');
-      final opened = await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
-      if (!opened) throw Exception('The browser could not open the file.');
-    } catch (e) {
-      AppSnackBar.showWithMessenger(
-        messenger,
-        'Could not open ${item.fileName}: $e',
-        type: SnackType.error,
       );
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -585,8 +579,8 @@ class _ForwardTileState extends State<_ForwardTile> {
       onPressed: _opening ? null : _download,
       icon: _opening
           ? _spinner(Colors.white)
-          : const Icon(Icons.file_download_outlined),
-      label: Text(_opening ? 'Opening…' : 'Download'),
+          : const Icon(Icons.visibility_outlined),
+      label: Text(_opening ? 'Opening…' : 'View'),
       style: _buttonStyle(
         background: _opening
             ? AppTheme.maroon.withValues(alpha: 0.75)

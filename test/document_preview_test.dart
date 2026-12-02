@@ -20,6 +20,30 @@ final _png = base64Decode(
 final _pdf = Uint8List.fromList(ascii.encode('%PDF-1.7\n1 0 obj\n'));
 
 void main() {
+  test('a file name without an extension takes the stored file one', () {
+    expect(
+      previewFileName(
+        'Endorsement Letter',
+        storagePath: 'applications/sa1/9/endorsement-letter-ana.docx',
+      ),
+      'Endorsement Letter.docx',
+    );
+    expect(
+      previewFileName(
+        'doc',
+        storedUrl:
+            'https://x.supabase.co/storage/v1/object/sign/Documents/'
+            'applications/sa1/1/cor.PDF?token=abc',
+      ),
+      'doc.pdf',
+    );
+    expect(
+      previewFileName('report.docx', storagePath: 'a/b.pdf'),
+      'report.docx',
+    );
+    expect(previewFileName('No file'), 'No file');
+  });
+
   final onError = FlutterError.onError;
 
   Future<void> open(

@@ -20,6 +20,24 @@ typedef DocumentBytesLoader = Future<Uint8List> Function();
 /// from storage ([storagePath], or the path inside an older saved signed link
 /// [storedUrl]). Pictures, PDFs and Word (.docx) files are shown; any other
 /// file says so and offers Download.
+/// [name] with a file extension the preview can go by: as it is when it
+/// has one, else with the extension of the stored file ([storagePath], or
+/// the path inside [storedUrl]). "Endorsement Letter" kept at
+/// ".../endorsement-letter-ana.docx" previews as a Word file.
+String previewFileName(String name, {String? storagePath, String? storedUrl}) {
+  bool hasExtension(String n) => RegExp(r'\.[A-Za-z0-9]{2,5}$').hasMatch(n);
+  if (hasExtension(name.trim())) return name.trim();
+  final urlPath = Uri.tryParse(storedUrl ?? '')?.path ?? '';
+  for (final path in [storagePath ?? '', urlPath]) {
+    final last = Uri.decodeComponent(path.split('/').last);
+    if (hasExtension(last)) {
+      final base = name.trim().isEmpty ? 'document' : name.trim();
+      return '$base.${last.split('.').last.toLowerCase()}';
+    }
+  }
+  return name;
+}
+
 Future<void> showDocumentPreview(
   BuildContext context, {
   required String fileName,
