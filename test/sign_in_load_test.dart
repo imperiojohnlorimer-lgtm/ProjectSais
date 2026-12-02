@@ -553,35 +553,30 @@ void main() {
       expect(state.students, isEmpty);
     });
 
-    test(
-      'signing out while the skills are saved keeps the applications out',
-      () async {
-        final (state, store) = await start();
-        store.applicationRecords = [
-          Application(
-            id: 'app1',
-            announcementId: 'a1',
-            announcementTitle: Application.generalTitle,
-            applicantId: 'stu9',
-            applicantName: 'Stu Nine',
-            appliedAt: 'Oct 1, 2026',
-            status: 'Approved',
-            skills: const ['Typing'],
-          ),
-        ];
-        store.hold('setSkill');
+    test("signing in never puts back a skill the Head deleted", () async {
+      final (state, store) = await start();
+      // "Typing" is on an approved application but no longer on the
+      // Head's list: the Head deleted it.
+      store.applicationRecords = [
+        Application(
+          id: 'app1',
+          announcementId: 'a1',
+          announcementTitle: Application.generalTitle,
+          applicantId: 'stu9',
+          applicantName: 'Stu Nine',
+          appliedAt: 'Oct 1, 2026',
+          status: 'Approved',
+          skills: const ['Typing'],
+        ),
+      ];
 
-        final signIn = state.login(_head);
-        await _settle();
-        expect(store.started('setSkill'), isTrue);
+      await state.login(_head);
+      await _settle();
 
-        state.logout();
-        store.release('setSkill');
-        await signIn;
-
-        expect(state.applications, isEmpty);
-      },
-    );
+      expect(state.applications, isNotEmpty);
+      expect(store.started('setSkill'), isFalse);
+      expect(state.skills, isNot(contains('Typing')));
+    });
   });
 
   group('Sign-in without the duplicate reads', () {

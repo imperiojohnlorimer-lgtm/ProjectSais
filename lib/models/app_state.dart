@@ -2601,8 +2601,10 @@ class AppState extends ChangeNotifier {
       if (overtaken()) return;
       try {
         if (!applicationsAnswer.ok) throw applicationsAnswer.error!;
+        // Skills from approved applications were once put back on the
+        // Head's list here at every sign-in, which undid the Head deleting
+        // one. Approving an application adds its new skills, once.
         applications = applicationsAnswer.data;
-        if (!isOffline) await _syncApprovedApplicationSkills();
       } catch (_) {
         if (overtaken()) return;
         applications = [];
@@ -3191,36 +3193,6 @@ class AppState extends ChangeNotifier {
       }
       if (!_loadIsStale(generation)) notifyListeners();
     });
-  }
-
-  Future<void> _syncApprovedApplicationSkills() async {
-    final approvedSkills = applications
-        .where(
-          (application) =>
-              application.status == 'Approved' ||
-              application.status == 'Accepted',
-        )
-        .expand((application) => application.skills)
-        .map((skill) => skill.trim())
-        .where((skill) => skill.isNotEmpty)
-        .toSet();
-
-    for (final skill in approvedSkills) {
-      // One the Head's list can't hold (a "/" in it) stays on the
-      // application only.
-      if (listNameProblem(skill) != null ||
-          skills.any(
-            (existing) => existing.toLowerCase() == skill.toLowerCase(),
-          )) {
-        continue;
-      }
-      try {
-        await _firestoreService!.setSkill(skill);
-        if (findSkill(skill) == null) skills = [...skills, skill]..sort();
-      } catch (error) {
-        debugPrint('Failed to sync approved application skill: $error');
-      }
-    }
   }
 
   // ─── Announcements ─────────────────────────────────
