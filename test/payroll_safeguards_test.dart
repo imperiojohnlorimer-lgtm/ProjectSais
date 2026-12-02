@@ -181,55 +181,87 @@ void main() {
   });
 
   group('the Admins hear when everyone is ready', () {
+    // A term already over (the notice waits for the term's end).
+    const pastTerm = '1st Semester, AY 2025-2026';
+    PayrollCheck pastChecked(String id) => PayrollCheck(
+      studentId: id,
+      items: {
+        PayrollRequirement.requirementsKey: _checked,
+        PayrollRequirement.endorsementKey: _checked,
+        PayrollRequirement.contractKey(pastTerm): _checked,
+        PayrollRequirement.dtrKey(2025, 9): _checked,
+      },
+    );
+    List<PayrollRecord> pastPreview() => state.buildPayrollPreview(
+      start: DateTime(2025, 8, 1),
+      endInclusive: DateTime(2025, 12, 31),
+      periodLabel: pastTerm,
+    );
+    Iterable<Map<String, dynamic>> told() => store.notifications.where(
+      (n) => n['title'] == 'Payroll Ready to Approve',
+    );
+
     setUp(() {
       state
         ..currentUser = _head
+        ..attendance = [
+          _hours('a1', 'sa1', 'Sep 10, 2025'),
+          _hours('b1', 'sa2', 'Sep 11, 2025'),
+        ]
         ..payrollChecks = [
-          _allChecked('sa1'),
+          pastChecked('sa1'),
           PayrollCheck(
             studentId: 'sa2',
-            items: {..._allChecked('sa2').items}
-              ..remove(PayrollRequirement.dtrKey(2026, 9)),
+            items: {...pastChecked('sa2').items}
+              ..remove(PayrollRequirement.dtrKey(2025, 9)),
           ),
         ];
     });
 
     test('once, when the last requirement is checked', () async {
-      final ben = preview().firstWhere((p) => p.studentId == 'sa2');
+      final ben = pastPreview().firstWhere((p) => p.studentId == 'sa2');
       expect(ben.status, 'Incomplete');
       final dtr = ben.requirements.firstWhere(
-        (r) => r.key == PayrollRequirement.dtrKey(2026, 9),
+        (r) => r.key == PayrollRequirement.dtrKey(2025, 9),
       );
 
       await state.checkPayrollRequirement(ben, dtr);
       await Future<void>.delayed(Duration.zero);
-      final told = store.notifications.where(
-        (n) => n['title'] == 'Payroll Ready to Approve',
-      );
-      expect(told.single['userId'], 'admin1');
-      expect(told.single['message'], contains(_term));
+      expect(told().single['userId'], 'admin1');
+      expect(told().single['message'], contains(pastTerm));
 
       // A second check the same session sends nothing more.
       await state.checkPayrollRequirement(ben, dtr);
       await Future<void>.delayed(Duration.zero);
-      expect(
-        store.notifications.where(
-          (n) => n['title'] == 'Payroll Ready to Approve',
-        ),
-        hasLength(1),
-      );
+      expect(told(), hasLength(1));
     });
 
     test('not while someone is still not ready', () async {
-      final ana = preview().firstWhere((p) => p.studentId == 'sa1');
+      final ana = pastPreview().firstWhere((p) => p.studentId == 'sa1');
       await state.checkPayrollRequirement(ana, ana.requirements.first);
       await Future<void>.delayed(Duration.zero);
-      expect(
-        store.notifications.where(
-          (n) => n['title'] == 'Payroll Ready to Approve',
-        ),
-        isEmpty,
+      expect(told(), isEmpty);
+    });
+
+    test('not before the term is over', () async {
+      state
+        ..attendance = [
+          _hours('a1', 'sa1', 'Sep 10, 2099'),
+          _hours('b1', 'sa2', 'Sep 11, 2099'),
+        ]
+        ..payrollChecks = const [];
+      final rows = state.buildPayrollPreview(
+        start: DateTime(2099, 8, 1),
+        endInclusive: DateTime(2099, 12, 31),
+        periodLabel: '1st Semester, AY 2099-2100',
       );
+      for (final row in rows) {
+        for (final r in row.requirements) {
+          await state.checkPayrollRequirement(row, r);
+        }
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(told(), isEmpty);
     });
   });
 

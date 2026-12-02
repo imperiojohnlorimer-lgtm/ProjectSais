@@ -310,12 +310,18 @@ extension AppStateApplicationsAndFolders on AppState {
     final docIds = {for (final d in docs) d.id}.toList();
     // Any of the account's documents may hold the reservation (the roster
     // sync reserves the ID shown for the account it shows).
+    // Only the IDs cleared here: a verified one on another document keeps
+    // its reservation.
     final reserved = [
       for (final u in accounts)
-        for (final d in _profileDocsOf(u))
-          if (AppState.studentIdKey(d.studentId) case final key?)
-            for (final holder in {u.id, for (final o in _profileDocsOf(u)) o.id})
-              (holder: holder, key: key),
+        for (final d in docs)
+          if (_profileDocsOf(u).any((o) => o.id == d.id))
+            if (AppState.studentIdKey(d.studentId) case final key?)
+              for (final holder in {
+                u.id,
+                for (final o in _profileDocsOf(u)) o.id,
+              })
+                (holder: holder, key: key),
     ];
     try {
       _firestoreService ??= FirestoreService();

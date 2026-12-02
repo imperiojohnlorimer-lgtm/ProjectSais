@@ -392,6 +392,23 @@ void main() {
         expect(fake.claims, isEmpty);
       });
 
+      test('a checked ID on the older profile is not offered for clearing', () async {
+        fake.claims = {'21B1234': 'u_old'};
+        state.currentUser = admin;
+        await state.init();
+        fake.list('users').add([
+          admin.toJson(),
+          current.toJson(),
+          older
+              .copyWith(studentIdVerifiedAt: '2026-11-25T00:00:00.000Z')
+              .toJson(),
+        ]);
+        await _settle();
+        await _settle();
+        expect(state.unverifiedStudentIdAccounts, isEmpty);
+        expect(fake.claims['21B1234'], isNotNull);
+      });
+
       test('deleting the account frees the older profile\'s ID', () async {
         await signInWithTwins();
         final shown = state.users.firstWhere((u) => u.email == current.email);

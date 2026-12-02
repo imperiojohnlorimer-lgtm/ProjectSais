@@ -101,9 +101,9 @@ extension AppStatePayrollRequirements on AppState {
     _tellAdminsIfPayrollReady(row.periodLabel);
   }
 
-  /// Tells every Admin, once per term, when the Head's checks leave nobody
-  /// in [termLabel]'s payroll ("1st Semester, AY 2026-2027") not ready and
-  /// someone ready to be paid. Built over the term's usual dates, as the
+  /// Tells every Admin, once per term and after it ends, when the Head's
+  /// checks leave nobody in [termLabel]'s payroll ("1st Semester, AY
+  /// 2026-2027") not ready and someone ready to be paid. Built over the term's usual dates, as the
   /// Head's Payroll Requirements page is.
   void _tellAdminsIfPayrollReady(String termLabel) {
     if (role != 'Head') return;
@@ -114,6 +114,10 @@ extension AppStatePayrollRequirements on AppState {
     final start = RehireRecord.termStart(match.group(2)!, match.group(1)!);
     final end = RehireRecord.termEnd(match.group(2)!, match.group(1)!);
     if (start == null || end == null) return;
+    // Only once the term is over: mid-term everyone may look ready with the
+    // months so far, and this is said once per term.
+    final today = philippineClock();
+    if (!DateTime(today.year, today.month, today.day).isAfter(end)) return;
     final preview = buildPayrollPreview(
       start: start,
       endInclusive: end,

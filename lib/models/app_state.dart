@@ -2779,6 +2779,13 @@ class AppState extends ChangeNotifier {
               courseProgram: pick(existing.courseProgram, u.courseProgram),
               yearLevel: pick(existing.yearLevel, u.yearLevel),
               studentId: pick(existing.studentId, u.studentId),
+              // The ID's check goes with it, from the same document.
+              studentIdVerifiedAt: (existing.studentId ?? '').isNotEmpty
+                  ? existing.studentIdVerifiedAt
+                  : u.studentIdVerifiedAt,
+              studentIdVerifiedBy: (existing.studentId ?? '').isNotEmpty
+                  ? existing.studentIdVerifiedBy
+                  : u.studentIdVerifiedBy,
               phone: pick(existing.phone, u.phone),
               address: pick(existing.address, u.address),
               avatar: pick(existing.avatar, u.avatar),
@@ -7550,23 +7557,9 @@ class AppState extends ChangeNotifier {
     final user = users.where((u) => u.id == id).firstOrNull;
     if (user == null) return true;
     _firestoreService ??= FirestoreService();
-    try {
-      await _firestoreService!.updateUserFields(id, {
-        'status': 'Archived',
-        'deleted': true,
-        // A deleted account can't sign in, so it gives its Student ID up:
-        // the real owner may register and apply with it again.
-        'studentId': FieldValue.delete(),
-        'studentIdVerifiedAt': FieldValue.delete(),
-        'studentIdVerifiedBy': FieldValue.delete(),
-      });
-    } catch (error) {
-      debugPrint('Failed to delete account $id: $error');
-      return false;
-    }
     // An older profile of the same email (a re-registration) shows its ID
-    // on this account: it gives it up too. Its own reservation, as this
-    // one's, is freed while it still names that document.
+    // on this account: it gives it up too, before the account itself, so
+    // no roster in between shows the old ID on the other one.
     final twins = [
       for (final doc in _profileDocsOf(user))
         if (doc.id != id && (doc.studentId ?? '').trim().isNotEmpty) doc,
@@ -7581,6 +7574,20 @@ class AppState extends ChangeNotifier {
       } catch (error) {
         debugPrint('Failed to clear the ID of ${twin.id}: $error');
       }
+    }
+    try {
+      await _firestoreService!.updateUserFields(id, {
+        'status': 'Archived',
+        'deleted': true,
+        // A deleted account can't sign in, so it gives its Student ID up:
+        // the real owner may register and apply with it again.
+        'studentId': FieldValue.delete(),
+        'studentIdVerifiedAt': FieldValue.delete(),
+        'studentIdVerifiedBy': FieldValue.delete(),
+      });
+    } catch (error) {
+      debugPrint('Failed to delete account $id: $error');
+      return false;
     }
     // Any of them may hold the reservation (the roster sync reserves the
     // ID shown for the account it shows).
