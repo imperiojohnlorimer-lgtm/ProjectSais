@@ -423,7 +423,6 @@ void main() {
         await state.assignStudentAssistantsToOffice('nope', [ana]),
         isFalse,
       );
-      expect(await state.assignSupervisorsToOffice('nope', []), isFalse);
     });
 
     test('assigning one person keeps everyone else, name-only entries '

@@ -285,6 +285,30 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
+  /// The office other than [exceptOfficeId] that lists the supervisor
+  /// [userId] by id, active or not, or null. A supervisor heads one office,
+  /// as a student assistant works in one. Name-only entries don't count
+  /// here (two people may share a name); Link and the Offices banner deal
+  /// with those.
+  Office? otherOfficeOfSupervisor(String userId, {String? exceptOfficeId}) {
+    final id = userId.trim();
+    if (id.isEmpty) return null;
+    return offices
+        .where((o) => o.id != exceptOfficeId && o.headIds.contains(id))
+        .firstOrNull;
+  }
+
+  /// Supervisors listed by id on more than one office (from before the
+  /// one-office rule), with those offices, for the Head to sort out.
+  List<({User supervisor, List<Office> offices})>
+  get supervisorsOnSeveralOffices => [
+    for (final user in users)
+      if (user.role == 'Supervisor' && user.status != 'Archived')
+        if (offices.where((o) => o.headIds.contains(user.id)).toList()
+            case final theirs when theirs.length > 1)
+          (supervisor: user, offices: theirs),
+  ];
+
   /// Whether the signed-in user heads an active office by name only (the
   /// office lists no account id for them), so they can't post its code
   /// until the Head ticks them on the office.
@@ -3473,6 +3497,7 @@ class AppState extends ChangeNotifier {
     if (current == null) {
       final code = newOfficeCode?.trim() ?? '';
       return OfficeRequestPlan(
+        supervisesElsewhere: otherOfficeOfSupervisor(supervisorId),
         current: null,
         office: Office(
           id: 'office_${DateTime.now().millisecondsSinceEpoch}',
@@ -3523,6 +3548,9 @@ class AppState extends ChangeNotifier {
       ),
       addedSkills: addedSkills,
       addsSupervisor: addsSupervisor,
+      supervisesElsewhere: addsSupervisor
+          ? otherOfficeOfSupervisor(supervisorId, exceptOfficeId: current.id)
+          : null,
     );
   }
 
@@ -3539,6 +3567,8 @@ class AppState extends ChangeNotifier {
     final original = announcements.where((a) => a.id == id).firstOrNull;
     if (original == null) return false;
     final plan = officePlanFor(original, newOfficeCode: newOfficeCode);
+    // A supervisor heads one office (the dialog says so first).
+    if (plan?.supervisesElsewhere != null) return false;
     final changes = <String, dynamic>{
       'approvalStatus': 'Approved',
       'isOpen': true,
@@ -3756,10 +3786,27 @@ class AppState extends ChangeNotifier {
   /// are applied, to the supervisors stored now. The student assistants are
   /// never taken from [office]: they stay as stored, so a copy opened a while
   /// ago can't erase someone placed since. A new office is simply saved.
-  Future<void> saveOffice(Office office, {Office? basedOn}) async {
+  ///
+  /// Returns why it wasn't saved, or null: a supervisor added here who is
+  /// already listed on another office (a supervisor heads one office).
+  /// Supervisors already on the office aren't checked, so an office that
+  /// holds an older double can still be renamed.
+  Future<String?> saveOffice(Office office, {Office? basedOn}) async {
     _firestoreService ??= FirestoreService();
     final known = offices.where((item) => item.id == office.id).firstOrNull;
     final base = basedOn ?? known;
+    for (var i = 0; i < office.headIds.length; i++) {
+      final id = office.headIds[i];
+      if (id.isEmpty || (base?.headIds.contains(id) ?? false)) continue;
+      final other = otherOfficeOfSupervisor(id, exceptOfficeId: office.id);
+      if (other != null) {
+        final name = i < office.headNames.length && office.headNames[i].isNotEmpty
+            ? office.headNames[i]
+            : 'This supervisor';
+        return '$name already supervises ${other.name}. A supervisor heads '
+            'one office: remove them there first.';
+      }
+    }
     var saved = office;
     if (base == null) {
       await _firestoreService!.setOffice(office);
@@ -3811,6 +3858,7 @@ class AppState extends ChangeNotifier {
     offices = index < 0 ? [...offices, saved] : ([...offices]..[index] = saved);
     notifyListeners();
     await _syncOfficeAssignments();
+    return null;
   }
 
   /// Whether two copies of an office differ in who is in it (ids or names,
@@ -4120,9 +4168,6 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
-  /// Makes [supervisors] the supervisors of [officeId]: the difference from
-  /// the list shown is applied to the one stored now, in a transaction.
-  /// False when the office is gone or the save failed.
   List<({String id, String name})> _removedOfficePeople(
     List<String> ids,
     List<String> names,
@@ -4141,80 +4186,6 @@ class AppState extends ChangeNotifier {
       if (!keep) removed.add((id: id, name: name));
     }
     return removed;
-  }
-
-  Future<bool> assignSupervisorsToOffice(
-    String officeId,
-    List<User> supervisors,
-  ) async {
-    final office = offices.where((item) => item.id == officeId).firstOrNull;
-    if (office == null) return false;
-    final keptIds = supervisors.map((s) => s.id).toSet();
-    final keptNames = {
-      for (final s in supervisors) s.name.trim().toLowerCase(),
-    };
-    final added = [
-      for (final s in supervisors)
-        if (!office.hasHead(s.id, s.name)) s,
-    ];
-    final removed = _removedOfficePeople(
-      office.headIds,
-      office.headNames,
-      keptIds,
-      keptNames,
-    );
-    _firestoreService ??= FirestoreService();
-    final Map<String, Office>? saved;
-    try {
-      saved = await _firestoreService!.updateOffices({officeId}, (stored) {
-        var target = stored[officeId];
-        if (target == null) return null;
-        for (final gone in removed) {
-          target = target!.withoutHead(gone.id, gone.name);
-        }
-        for (final s in added) {
-          if (target!.hasHead(s.id, s.name)) continue;
-          target = target.withHead(s.id, s.name);
-        }
-        return {officeId: target!};
-      });
-    } catch (error) {
-      debugPrint('Failed to save the office supervisors: $error');
-      return false;
-    }
-    if (saved == null) return false;
-    await _showSavedOffices(saved);
-    final updatedOffice = offices.firstWhere((item) => item.id == officeId);
-
-    // As with students, only supervisors new to the office hear about it.
-    final previousIds = office.headIds.toSet();
-    final removedAny = previousIds.any(
-      (id) => !supervisors.any((supervisor) => supervisor.id == id),
-    );
-    if (added.isEmpty && !removedAny) return true;
-
-    // Each new supervisor only hears about their own assignment.
-    for (final supervisor in added) {
-      _addNotification(
-        AppNotification(
-          id: 'n_${DateTime.now().microsecondsSinceEpoch}_office_${supervisor.id}',
-          userId: supervisor.id,
-          title: 'Office Assignment Updated',
-          message: 'You have been assigned to supervise ${updatedOffice.name}.',
-          type: 'office',
-          createdAt: _formattedToday(),
-        ),
-      );
-    }
-    // Assigned students just hear that the office's supervisors changed.
-    _notifyOfficeUsers(
-      updatedOffice.assistantIds,
-      title: 'Office Assignment Updated',
-      message: added.isEmpty
-          ? 'Supervisors were updated for ${updatedOffice.name}.'
-          : '${added.map((supervisor) => supervisor.name).join(', ')} ${added.length == 1 ? 'was' : 'were'} assigned to supervise ${updatedOffice.name}.',
-    );
-    return true;
   }
 
   /// The department on the list named [name], whatever its case or

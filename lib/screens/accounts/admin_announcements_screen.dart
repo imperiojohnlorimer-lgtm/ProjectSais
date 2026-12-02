@@ -1287,6 +1287,15 @@ class _ApproveActionState extends State<_ApproveAction> {
     );
     // Once approved the card swaps this button out, so it may be gone.
     if (mounted) setState(() => _approving = false);
+    final refused = plan?.problem(widget.ann.postedBy);
+    if (!ok && refused != null) {
+      AppSnackBar.showWithMessenger(
+        messenger,
+        refused,
+        type: SnackType.error,
+      );
+      return;
+    }
     final officeNote = plan == null || !plan.changesOffice
         ? ''
         : plan.createsOffice
@@ -1411,7 +1420,41 @@ class _ApproveConfirmDialogState extends State<_ApproveConfirmDialog> {
                 ],
               ),
             ),
-            if (plan != null && plan.changesOffice) ...[
+            if (plan?.problem(ann.postedBy) case final problem?) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.red50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppTheme.red500.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.block_rounded,
+                      size: 16,
+                      color: AppTheme.red500,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        problem,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: AppTheme.slate700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (plan != null && plan.changesOffice) ...[
               const SizedBox(height: 12),
               _officeChanges(plan),
             ],
@@ -1435,7 +1478,9 @@ class _ApproveConfirmDialogState extends State<_ApproveConfirmDialog> {
           child: const Text('Cancel'),
         ),
         ElevatedButton.icon(
-          onPressed: () => _confirm(plan),
+          onPressed: plan?.supervisesElsewhere != null
+              ? null
+              : () => _confirm(plan),
           icon: const Icon(Icons.check_rounded, size: 18),
           label: Text(
             plan != null && plan.createsOffice

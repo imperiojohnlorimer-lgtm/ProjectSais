@@ -166,6 +166,16 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
 - Offices list people by parallel id/name lists; a place with a name but a
   blank id is "unlinked" (`AppState.unlinkedOfficePeople`): the rules and
   the function go by id, so the Head's Offices page warns and offers Link.
+- **A Supervisor heads one office** (listed by id on at most one, active or
+  not), as a Student Assistant works in one; an office may have several
+  supervisors. `AppState.otherOfficeOfSupervisor` is the check: the Offices
+  form locks the chip, `saveOffice` refuses an added one (returns the
+  problem), `officePlanFor` sets `supervisesElsewhere` and the approve
+  dialog blocks, the Request SA form shows their one office read-only
+  ("Add a new office" only with none), and Link skips them. Older doubles:
+  `supervisorsOnSeveralOffices` banner on Offices; the QR "Which office?"
+  picker only appears for them. App-only: the Firestore rules can't check
+  across office documents (only the Head writes offices).
 - Supervisors and Student Assistants use `AttendanceScreen` (QR
   generate/scan). The Head gets `HeadAttendanceScreen`: a summary of every
   Student Assistant (`AppState.assistantAttendance`) with filters, no QR.

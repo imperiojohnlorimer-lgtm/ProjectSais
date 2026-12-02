@@ -76,6 +76,16 @@ class _OfficesScreenState extends State<OfficesScreen> {
               ),
             ),
           ),
+        if (state.supervisorsOnSeveralOffices.isNotEmpty)
+          SliverPadding(
+            key: const ValueKey('supervisors-on-several'),
+            padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 16),
+            sliver: SliverToBoxAdapter(
+              child: SupervisorsOnSeveralOfficesCallout(
+                entries: state.supervisorsOnSeveralOffices,
+              ),
+            ),
+          ),
         if (offices.isEmpty && !state.isLoaded('Offices'))
           const SliverToBoxAdapter(child: LoadingState())
         else if (offices.isEmpty)
@@ -534,12 +544,45 @@ class _OfficesScreenState extends State<OfficesScreen> {
                                         final selected = headIds.contains(
                                           user.id,
                                         );
+                                        // A supervisor heads one office:
+                                        // one listed elsewhere is locked
+                                        // here, as a student assistant is.
+                                        // Not for one already on this
+                                        // office (an older double can be
+                                        // unticked and ticked again).
+                                        final elsewhere =
+                                            selected ||
+                                                (office?.headIds.contains(
+                                                      user.id,
+                                                    ) ??
+                                                    false)
+                                            ? null
+                                            : state.otherOfficeOfSupervisor(
+                                                user.id,
+                                                exceptOfficeId: office?.id,
+                                              );
                                         return pickerChip(
-                                          label: user.name,
+                                          label: elsewhere == null
+                                              ? user.name
+                                              : '${user.name} · ${elsewhere.name}',
                                           selected: selected,
-                                          icon:
-                                              Icons.supervisor_account_outlined,
+                                          icon: elsewhere == null
+                                              ? Icons
+                                                    .supervisor_account_outlined
+                                              : Icons.lock_outline_rounded,
                                           onTap: () async {
+                                            if (elsewhere != null) {
+                                              setState(
+                                                () => saveError =
+                                                    '${user.name} already '
+                                                    'supervises '
+                                                    '${elsewhere.name}. A '
+                                                    'supervisor heads one '
+                                                    'office: remove them '
+                                                    'there first.',
+                                              );
+                                              return;
+                                            }
                                             final checked = !selected;
                                             final confirmed = await showConfirmDialog(
                                               context,
@@ -951,10 +994,19 @@ class _OfficesScreenState extends State<OfficesScreen> {
                                   saveError = null;
                                 });
                                 try {
-                                  await state.saveOffice(
+                                  final problem = await state.saveOffice(
                                     savedOffice,
                                     basedOn: office,
                                   );
+                                  if (problem != null) {
+                                    if (dialogContext.mounted) {
+                                      setState(() {
+                                        saving = false;
+                                        saveError = problem;
+                                      });
+                                    }
+                                    return;
+                                  }
                                   if (dialogContext.mounted) {
                                     popIfCurrent(dialogContext, true);
                                   }
@@ -2914,6 +2966,69 @@ class _LocationPictureField extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Supervisors listed on more than one office (from before the one-office
+/// rule): their QR button asks which office, and only one is right. The
+/// Head removes them from the others.
+class SupervisorsOnSeveralOfficesCallout extends StatelessWidget {
+  final List<({User supervisor, List<Office> offices})> entries;
+
+  const SupervisorsOnSeveralOfficesCallout({super.key, required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.amber500.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.amber500.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.supervisor_account_outlined,
+                color: AppTheme.amber500,
+                size: 20,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'A supervisor heads one office. Open the offices below and '
+                  'remove each supervisor from the ones they don\'t '
+                  'supervise.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.slate800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final entry in entries)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 30),
+              child: Text(
+                '${entry.supervisor.name} is on ${entry.offices.length} '
+                'offices: ${entry.offices.map((o) => o.name).join(', ')}.',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: AppTheme.slate700,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

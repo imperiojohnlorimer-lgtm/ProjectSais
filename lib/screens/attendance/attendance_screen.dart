@@ -1895,6 +1895,16 @@ class _QrOfficePicker extends StatelessWidget {
             style: TextStyle(fontSize: 13, color: AppTheme.slate500),
           ),
         ),
+        // A supervisor heads one office; this list only shows while an
+        // older record has them on more.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(
+            "You're listed on ${offices.length} offices. Ask the Head to "
+            'keep you on the one you supervise.',
+            style: const TextStyle(fontSize: 13, color: AppTheme.amber500),
+          ),
+        ),
         for (final office in offices)
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, office),

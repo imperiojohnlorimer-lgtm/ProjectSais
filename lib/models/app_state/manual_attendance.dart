@@ -324,7 +324,13 @@ extension AppStateManualAttendance on AppState {
       if (candidates.length != 1) return null;
       final user = candidates.single;
       if (isSupervisor) {
-        return office.headIds.contains(user.id) ? null : user;
+        // A supervisor heads one office: one listed by id on another is
+        // left for the Head to sort out (the Offices banner says so).
+        return office.headIds.contains(user.id) ||
+                otherOfficeOfSupervisor(user.id, exceptOfficeId: office.id) !=
+                    null
+            ? null
+            : user;
       }
       final placed = offices.any((o) => o.assistantIds.contains(user.id));
       final elsewhere = (nameOnlyAssistants[wanted] ?? const {}).length > 1;
@@ -360,6 +366,13 @@ extension AppStateManualAttendance on AppState {
   Future<bool> linkOfficePerson(UnlinkedOfficePerson person) async {
     final match = person.match;
     if (match == null) return false;
+    // A supervisor heads one office (checked here: the transaction reads
+    // only this office).
+    if (person.isSupervisor &&
+        otherOfficeOfSupervisor(match.id, exceptOfficeId: person.office.id) !=
+            null) {
+      return false;
+    }
     final wanted = person.name.trim().toLowerCase();
     try {
       _firestoreService ??= FirestoreService();

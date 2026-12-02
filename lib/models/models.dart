@@ -356,12 +356,27 @@ class OfficeRequestPlan {
   /// Whether the supervisor who asked becomes one of its supervisors.
   final bool addsSupervisor;
 
+  /// The other office the supervisor who asked is already listed on, when
+  /// approving would put them on this one too: a supervisor heads one
+  /// office, so the approval is refused.
+  final Office? supervisesElsewhere;
+
   const OfficeRequestPlan({
     required this.current,
     required this.office,
     required this.addedSkills,
     required this.addsSupervisor,
+    this.supervisesElsewhere,
   });
+
+  /// Why approving is refused, or null.
+  String? problem(String supervisorName) {
+    final other = supervisesElsewhere;
+    if (other == null) return null;
+    return '$supervisorName already supervises ${other.name}: a supervisor '
+        'heads one office. Reject this request, or remove them from '
+        '${other.name} first.';
+  }
 
   bool get createsOffice => current == null;
 

@@ -199,7 +199,13 @@ class _RequestDialogState extends State<_RequestDialog> {
   @override
   void initState() {
     super.initState();
-    _offices = context.read<AppState>().currentUserOffices;
+    final state = context.read<AppState>();
+    final me = state.currentUser?.id ?? '';
+    final active = state.currentUserOffices;
+    // A supervisor heads one office: one listed only on an inactive office
+    // asks for that one (approving makes it active again), not a new one.
+    final inactive = state.otherOfficeOfSupervisor(me);
+    _offices = active.isNotEmpty || inactive == null ? active : [inactive];
     if (_offices.length == 1) _office.office = _offices.first;
   }
 
@@ -239,7 +245,7 @@ class _RequestDialogState extends State<_RequestDialog> {
     if (office == null || office.isEmpty) {
       errors['office'] = _offices.isEmpty
           ? 'Enter the name of your office.'
-          : 'Choose your office, or add a new one.';
+          : 'Choose your office.';
     }
     final title = _title.text.trim();
     if (title.length < 3) {
@@ -683,9 +689,9 @@ class _OfficeSelection {
   }
 }
 
-/// Office picker: a dropdown of the supervisor's offices plus an
-/// "Add a new office" option that reveals a text field for a custom name.
-/// Styled by the dialog's input theme.
+/// Office picker: the supervisor's one office, read-only; a dropdown if an
+/// older record lists them on several; a name field for a new office when
+/// they have none. Styled by the dialog's input theme.
 class _OfficePickerField extends StatefulWidget {
   final List<Office> offices;
   final _OfficeSelection selection;
@@ -704,8 +710,7 @@ class _OfficePickerField extends StatefulWidget {
 }
 
 class _OfficePickerFieldState extends State<_OfficePickerField> {
-  static const _addNewSentinel = '__add_new_office__';
-  late bool _isAddingNew = widget.offices.isEmpty;
+  late final bool _isAddingNew = widget.offices.isEmpty;
   late final _customCtrl = TextEditingController(
     text: widget.selection.customName,
   );
@@ -748,26 +753,20 @@ class _OfficePickerFieldState extends State<_OfficePickerField> {
               style: TextStyle(fontSize: 11, color: AppTheme.slate500),
             ),
           ),
-          if (widget.offices.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: TextButton.icon(
-                onPressed: () => setState(() {
-                  _isAddingNew = false;
-                  widget.selection.customName = '';
-                  _customCtrl.clear();
-                }),
-                icon: const Icon(Icons.arrow_back_rounded, size: 14),
-                label: const Text('Choose from my offices instead'),
-                style: TextButton.styleFrom(
-                  foregroundColor: AppTheme.maroon,
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(0, 0),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-            ),
         ],
+      );
+    }
+
+    // A supervisor heads one office: theirs is the office of every request,
+    // and a new one is only for a supervisor who has none yet.
+    if (widget.offices.length == 1) {
+      return InputDecorator(
+        decoration: _decoration('Office'),
+        child: Text(
+          widget.offices.single.name,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: AppTheme.slate800, fontSize: 15),
+        ),
       );
     }
 
@@ -787,33 +786,9 @@ class _OfficePickerFieldState extends State<_OfficePickerField> {
               style: const TextStyle(color: AppTheme.slate800),
             ),
           ),
-        const DropdownMenuItem(
-          value: _addNewSentinel,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add_rounded, size: 16, color: AppTheme.maroon),
-              SizedBox(width: 6),
-              Text(
-                'Add a new office',
-                style: TextStyle(
-                  color: AppTheme.maroon,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
       ],
       onChanged: (value) {
         widget.onChanged();
-        if (value == _addNewSentinel) {
-          setState(() {
-            _isAddingNew = true;
-            widget.selection.office = null;
-          });
-          return;
-        }
         setState(() {
           widget.selection.office = widget.offices.firstWhere(
             (o) => o.id == value,

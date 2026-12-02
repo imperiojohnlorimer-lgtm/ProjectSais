@@ -213,8 +213,6 @@ void main() {
     final ana = _person('sa1', 'Ana Reyes');
     final ben = _person('sa2', 'Ben Cruz');
     final cara = _person('sa3', 'Cara Lim');
-    final sid = _person('sup1', 'Sid Supervisor', role: 'Supervisor');
-    final tess = _person('sup2', 'Tess Supervisor', role: 'Supervisor');
 
     setUp(() {
       const library = Office(
@@ -245,22 +243,6 @@ void main() {
 
     test('saving an unchanged roster tells no one', () async {
       await state.assignStudentAssistantsToOffice('o1', [ana, ben]);
-
-      expect(fake.added, isEmpty);
-    });
-
-    test('only a newly added supervisor is told', () async {
-      await state.assignSupervisorsToOffice('o1', [sid, tess]);
-
-      expect(fake.sentTo('sup2').single['message'],
-          'You have been assigned to supervise Library.');
-      expect(fake.sentTo('sup1'), isEmpty);
-      expect(fake.sentTo('sa1').single['message'],
-          'Tess Supervisor was assigned to supervise Library.');
-    });
-
-    test('re-saving the same supervisors tells no one', () async {
-      await state.assignSupervisorsToOffice('o1', [sid]);
 
       expect(fake.added, isEmpty);
     });
