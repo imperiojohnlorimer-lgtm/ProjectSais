@@ -2312,6 +2312,11 @@ class FirestoreService {
         'uploadedAt': FieldValue.serverTimestamp(),
       });
 
+  /// Takes back a corrected copy (the rules allow it only while the
+  /// requirement is still returned).
+  Future<void> deletePayrollCorrection(String id) =>
+      _db.collection('payrollCorrections').doc(id).delete();
+
   CollectionReference get _screeningRecords =>
       _db.collection('screeningRecords');
 

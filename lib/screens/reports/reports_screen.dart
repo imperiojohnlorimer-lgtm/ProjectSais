@@ -8,6 +8,7 @@ import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../services/supabase_storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../widgets/shared_widgets.dart';
 
 class ReportsScreen extends StatefulWidget {
@@ -19,6 +20,25 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   String _filterStatus = 'All';
   String? _reportYear;
+
+  /// The report a tapped notification is about: it glows (filters start
+  /// at All, so it's listed).
+  String? _focusId;
+
+  /// The highlight has run: a card shown again later doesn't glow again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('reports');
+    if (_focusId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
+  }
 
   static const Map<String, IconData> _filterIcons = {
     'All': Icons.apps_rounded,
@@ -155,28 +175,33 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     _emptyState(baseReports.isEmpty, isStudent)
                   else
                     for (final report in reports) ...[
-                      _ReportCard(
-                        report: report,
-                        role: role,
-                        onReview: role == 'Supervisor'
-                            ? () => _showReviewDialog(context, state, report)
-                            : null,
-                        onResubmit:
-                            role == 'Student Assistant' &&
-                                report.status == 'Rejected'
-                            ? () => _showSubmitDialog(
-                                context,
-                                state,
-                                corrects: report,
-                              )
-                            : null,
-                        onSendToHead: role == 'Supervisor'
-                            ? () => _showSendToHeadDialog(
-                                context,
-                                state,
-                                report,
-                              )
-                            : null,
+                      FocusHighlight(
+                        key: ValueKey(report.id),
+                        active: report.id == _focusId,
+                        onDone: _focusShown,
+                        child: _ReportCard(
+                          report: report,
+                          role: role,
+                          onReview: role == 'Supervisor'
+                              ? () => _showReviewDialog(context, state, report)
+                              : null,
+                          onResubmit:
+                              role == 'Student Assistant' &&
+                                  report.status == 'Rejected'
+                              ? () => _showSubmitDialog(
+                                  context,
+                                  state,
+                                  corrects: report,
+                                )
+                              : null,
+                          onSendToHead: role == 'Supervisor'
+                              ? () => _showSendToHeadDialog(
+                                  context,
+                                  state,
+                                  report,
+                                )
+                              : null,
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ],

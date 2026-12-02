@@ -2121,6 +2121,11 @@ class AppNotification {
   /// preview or summary tapping it opens.
   final String? academicYear;
 
+  /// What it is about, for opening it: a student's account id for payroll
+  /// notices, else the id of the application, forward, schedule request,
+  /// task or report. Null on older notifications (they open the page).
+  final String? refId;
+
   AppNotification({
     required this.id,
     required this.userId,
@@ -2132,6 +2137,7 @@ class AppNotification {
     this.attachmentName,
     this.attachmentUrl,
     this.academicYear,
+    this.refId,
   });
 
   factory AppNotification.fromJson(Map<String, dynamic> json) =>
@@ -2146,6 +2152,7 @@ class AppNotification {
         attachmentName: json['attachmentName'],
         attachmentUrl: json['attachmentUrl'],
         academicYear: json['academicYear']?.toString(),
+        refId: json['refId']?.toString(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2158,6 +2165,7 @@ class AppNotification {
     'attachmentName': attachmentName,
     'attachmentUrl': attachmentUrl,
     'academicYear': academicYear,
+    'refId': refId,
   }..removeWhere((_, v) => v == null);
 
   AppNotification copyWith({bool? isRead}) => AppNotification(
@@ -2171,6 +2179,7 @@ class AppNotification {
     attachmentName: attachmentName,
     attachmentUrl: attachmentUrl,
     academicYear: academicYear,
+    refId: refId,
   );
 }
 

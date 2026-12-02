@@ -1075,6 +1075,9 @@ class _NoticeCard extends StatelessWidget {
 /// school ID (the Head checks one against the other), their skills (picked
 /// from the Head's list or typed in), their class schedule, and a file for
 /// each of the hiring call's requirements. No office is asked for.
+/// The parts of the Apply form, in its order, that a send checks.
+enum _ApplyPart { studentId, schedule, form, skills, requirements }
+
 class ApplyDialog extends StatefulWidget {
   final Announcement call;
 
@@ -1123,7 +1126,137 @@ class _ApplyDialogState extends State<ApplyDialog> {
   var _noticeIsError = false;
   var _submitting = false;
 
+  /// Set when a send stopped on something missing: from then on every part
+  /// still missing is outlined in red, until it's fixed.
+  var _showMissed = false;
+  final _partKeys = {for (final part in _ApplyPart.values) part: GlobalKey()};
+
   Announcement get call => widget.call;
+
+  /// What's missing or wrong in [part] now, or null when it's done.
+  String? _problemIn(_ApplyPart part) {
+    switch (part) {
+      case _ApplyPart.studentId:
+        final studentId = _studentIdCtrl.text.trim().toUpperCase();
+        if (_uploaded.containsKey(_schoolIdKey) &&
+            isValidStudentId(studentId)) {
+          return null;
+        }
+        return _canScanId
+            ? 'Upload a clear photo of the front of your MarSU school ID so '
+                  'your Student ID can be scanned.'
+            : !_uploaded.containsKey(_schoolIdKey)
+            ? 'Upload a clear photo of the front of your MarSU school ID.'
+            : 'Type your Student ID as printed on your school ID '
+                  '(like 23B0626).';
+      case _ApplyPart.schedule:
+        final problems = _schedule.problems();
+        if (problems.isNotEmpty) {
+          return 'Check your class schedule: ${problems.first}';
+        }
+        // At most 15 units this term may apply (the school's rule).
+        return applicationUnitsProblem(_schedule.rows);
+      case _ApplyPart.form:
+        final form = _applicationForm;
+        if (form == null) {
+          return 'Please fill out the Application Form before submitting.';
+        }
+        // The units are the class schedule's total: the schedule part says
+        // when they're missing, and the form doesn't ask for them.
+        final left = form.fieldProblems()..remove('remainingUnits');
+        if (left.isEmpty) return null;
+        return 'Your Application Form still has ${left.length} '
+            '${left.length == 1 ? 'field' : 'fields'} to fill in or fix. '
+            'Tap Edit Application Form: they are marked in red.';
+      case _ApplyPart.skills:
+        // Text left in the skills box is a search, not a skill, unless the
+        // student says so with Add.
+        final typed = _skillsCtrl.text.trim();
+        if (typed.isEmpty) return null;
+        return 'Tap Add to keep "$typed" as a skill, or clear the skills box.';
+      case _ApplyPart.requirements:
+        return _otherRequirements.every(_uploaded.containsKey)
+            ? null
+            : 'Please upload all required documents before submitting.';
+    }
+  }
+
+  /// Scrolls the form to [part] once it has been marked.
+  void _scrollToPart(_ApplyPart part) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _partKeys[part]?.currentContext;
+      if (!mounted || target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.05,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// [children] as one part of the form, outlined in red with what's wrong
+  /// while it's still missing after a send stopped. [message] false: the
+  /// part shows its own problems.
+  Widget _part(
+    _ApplyPart part,
+    List<Widget> children, {
+    bool message = true,
+  }) {
+    final problem = _showMissed ? _problemIn(part) : null;
+    // Always decorated, only the colors and spacing change: a different
+    // widget tree would rebuild the part and take the focus from the box
+    // being typed in as its outline comes or goes.
+    return Container(
+      key: _partKeys[part],
+      width: double.infinity,
+      padding: problem == null ? EdgeInsets.zero : const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: problem == null
+            ? Colors.transparent
+            : AppTheme.red50.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: problem == null
+              ? Colors.transparent
+              : AppTheme.red500.withValues(alpha: 0.7),
+          width: problem == null ? 0 : 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ...children,
+          if (problem != null && message)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 15,
+                    color: AppTheme.red500,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      problem,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.red500,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   /// Requirements still holding the file from the rejected application.
   final _kept = <String>{};
@@ -1242,10 +1375,12 @@ class _ApplyDialogState extends State<ApplyDialog> {
 
   void _onStudentIdChanged() {
     final form = _applicationForm;
-    if (form == null) return;
     final id = _studentIdCtrl.text.trim().toUpperCase();
-    if (form.studentNumber != id) {
+    if (form != null && form.studentNumber != id) {
       setState(() => _applicationForm = form.copyWith(studentNumber: id));
+    } else if (_showMissed) {
+      // Its red outline follows what's typed.
+      setState(() {});
     }
   }
 
@@ -1488,69 +1623,23 @@ class _ApplyDialogState extends State<ApplyDialog> {
       });
       return;
     }
+    // Everything still missing is marked on the form; the notice names the
+    // first (in the form's order) and the form scrolls to it.
     final scheduleProblems = _schedule.problems();
-    if (scheduleProblems.isNotEmpty) {
+    final missed = _ApplyPart.values
+        .where((part) => _problemIn(part) != null)
+        .firstOrNull;
+    if (missed != null) {
       setState(() {
         _scheduleProblems = scheduleProblems;
+        _showMissed = true;
         _noticeIsError = true;
-        _notice = 'Check your class schedule: ${scheduleProblems.first}';
+        _notice = _problemIn(missed);
       });
-      return;
-    }
-    // At most 15 units this term may apply (the school's rule).
-    final unitsProblem = applicationUnitsProblem(_schedule.rows);
-    if (unitsProblem != null) {
-      setState(() {
-        _noticeIsError = true;
-        _notice = unitsProblem;
-      });
+      _scrollToPart(missed);
       return;
     }
     final studentId = _studentIdCtrl.text.trim().toUpperCase();
-    if (!_uploaded.containsKey(_schoolIdKey) || !isValidStudentId(studentId)) {
-      setState(() {
-        _noticeIsError = true;
-        _notice = _canScanId
-            ? 'Upload a clear photo of the front of your MarSU school ID so '
-                  'your Student ID can be scanned.'
-            : !_uploaded.containsKey(_schoolIdKey)
-            ? 'Upload a clear photo of the front of your MarSU school ID.'
-            : 'Type your Student ID as printed on your school ID '
-                  '(like 23B0626).';
-      });
-      return;
-    }
-    if (!call.requirements
-        .where((r) => !Application.isApplicationFormRequirement(r))
-        .every(_uploaded.containsKey)) {
-      setState(() {
-        _noticeIsError = true;
-        _notice = 'Please upload all required documents before submitting.';
-      });
-      return;
-    }
-    if (_applicationForm == null ||
-        _applicationForm!
-            .copyWith(remainingUnits: _scheduleUnits ?? '')
-            .problems()
-            .isNotEmpty) {
-      setState(() {
-        _noticeIsError = true;
-        _notice = 'Please fill out the Application Form before submitting.';
-      });
-      return;
-    }
-    // Text left in the skills box is a search, not a skill, unless the
-    // student says so with Add.
-    if (_skillsCtrl.text.trim().isNotEmpty) {
-      setState(() {
-        _noticeIsError = true;
-        _notice =
-            'Tap Add to keep "${_skillsCtrl.text.trim()}" as a skill, or clear '
-            'the skills box.';
-      });
-      return;
-    }
     setState(() {
       _submitting = true;
       _notice = null;
@@ -1780,184 +1869,191 @@ class _ApplyDialogState extends State<ApplyDialog> {
           ),
         ),
         const SizedBox(height: 18),
-        const StudentSectionLabel('YOUR STUDENT ID'),
-        const SizedBox(height: 4),
-        const Text(
-          'Upload a clear photo of the front of your MarSU school ID. Your '
-          'Student ID number is scanned automatically and cannot be edited.',
-          style: TextStyle(fontSize: 11, color: AppTheme.slate500, height: 1.4),
-        ),
-        const SizedBox(height: 10),
-        _requirementTile(
-          _schoolIdKey,
-          state,
-          title: 'Photo of your school ID (front)',
-          hint: 'JPG, PNG or PDF, up to 10 MB',
-        ),
-        if (_idScanError != null) ...[
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppTheme.red50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: AppTheme.red500.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.error_outline_rounded,
-                  size: 16,
-                  color: AppTheme.red500,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _idScanError!,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppTheme.red500,
-                      fontWeight: FontWeight.w600,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        TextField(
-          controller: _studentIdCtrl,
-          readOnly: _lockedStudentId != null || _canScanId,
-          enabled: !_submitting,
-          textCapitalization: TextCapitalization.characters,
-          inputFormatters: [StudentIdFormatter()],
-          style: const TextStyle(
-            fontSize: 13,
-            color: AppTheme.slate800,
-            fontWeight: FontWeight.w600,
-          ),
-          decoration: InputDecoration(
-            labelText: 'Student ID',
-            hintText: _canScanId
-                ? 'Scanned from your school ID photo'
-                : 'e.g. 23B0626',
-            helperText: _lockedStudentId != null
-                ? "From your profile. If it's wrong, ask the Admin to correct it."
-                : _canScanId
-                ? 'Filled automatically from your school ID photo.'
-                : 'Type the Student ID printed on your school ID. The Head '
-                      'checks it against the photo.',
-            helperMaxLines: 2,
-            filled: true,
-            fillColor: _lockedStudentId != null || _canScanId
-                ? AppTheme.slate100
-                : Colors.white,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: AppTheme.slate200),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: AppTheme.slate200),
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 13,
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        const StudentSectionLabel('YOUR CLASS SCHEDULE'),
-        const SizedBox(height: 4),
-        Text(
-          ClassScheduleEditor.canScan(widget.scheduleReader)
-              ? 'Upload your class schedule (a screenshot, a PDF or a photo of '
-                    'the printed copy). Your classes are scanned automatically '
-                    'and cannot be edited manually. If you are approved, it '
-                    'becomes your schedule in SAIS.'
-              : 'Upload your class schedule (a screenshot, a PDF or a photo of '
-                    'the printed copy), then type your classes as they appear '
-                    'on it. The Head checks them against the file. If you are '
-                    'approved, it becomes your schedule in SAIS.',
-          style: const TextStyle(
-            fontSize: 11,
-            color: AppTheme.slate500,
-            height: 1.4,
-          ),
-        ),
-        const SizedBox(height: 10),
-        ClassScheduleEditor(
-          controller: _schedule,
-          // The account id is the Firebase uid the upload is checked
-          // against.
-          ownerId: state.currentUser?.id ?? '',
-          // One file is read at a time: starting one read stops the other.
-          enabled: !_submitting && !_scanningId,
-          readOnly: true,
-          askUnits: true,
-          reader: widget.scheduleReader,
-        ),
-        if (_scheduleProblems.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              _scheduleProblems.take(4).join('\n'),
-              style: const TextStyle(
-                fontSize: 11.5,
-                color: AppTheme.red500,
-                height: 1.4,
-              ),
-            ),
-          ),
-        const SizedBox(height: 22),
-        _applicationFormSection(state),
-        const SizedBox(height: 18),
-        ..._buildSkillsSection(state),
-        const SizedBox(height: 22),
-        const StudentSectionLabel('REQUIREMENTS'),
-        const SizedBox(height: 10),
-        if (_otherRequirements.isEmpty)
+        _part(_ApplyPart.studentId, [
+          const StudentSectionLabel('YOUR STUDENT ID'),
+          const SizedBox(height: 4),
           const Text(
-            'No other documents are needed for this call.',
-            style: TextStyle(fontSize: 12, color: AppTheme.slate500),
-          )
-        else ...[
-          for (final req in _otherRequirements) _requirementTile(req, state),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.blue50,
-              border: Border.all(color: AppTheme.blue500),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.info_outline,
-                  size: 16,
-                  color: AppTheme.blue500,
+            'Upload a clear photo of the front of your MarSU school ID. Your '
+            'Student ID number is scanned automatically and cannot be edited.',
+            style: TextStyle(fontSize: 11, color: AppTheme.slate500, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          _requirementTile(
+            _schoolIdKey,
+            state,
+            title: 'Photo of your school ID (front)',
+            hint: 'JPG, PNG or PDF, up to 10 MB',
+          ),
+          if (_idScanError != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.red50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppTheme.red500.withValues(alpha: 0.45),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${_otherRequirements.where(_uploaded.containsKey).length}'
-                    '/${_otherRequirements.length} required documents uploaded',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.blue500,
-                      fontWeight: FontWeight.w500,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: AppTheme.red500,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _idScanError!,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppTheme.red500,
+                        fontWeight: FontWeight.w600,
+                        height: 1.4,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
+            ),
+          ],
+          TextField(
+            controller: _studentIdCtrl,
+            readOnly: _lockedStudentId != null || _canScanId,
+            enabled: !_submitting,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [StudentIdFormatter()],
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppTheme.slate800,
+              fontWeight: FontWeight.w600,
+            ),
+            decoration: InputDecoration(
+              labelText: 'Student ID',
+              hintText: _canScanId
+                  ? 'Scanned from your school ID photo'
+                  : 'e.g. 23B0626',
+              helperText: _lockedStudentId != null
+                  ? "From your profile. If it's wrong, ask the Admin to correct it."
+                  : _canScanId
+                  ? 'Filled automatically from your school ID photo.'
+                  : 'Type the Student ID printed on your school ID. The Head '
+                        'checks it against the photo.',
+              helperMaxLines: 2,
+              filled: true,
+              fillColor: _lockedStudentId != null || _canScanId
+                  ? AppTheme.slate100
+                  : Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: AppTheme.slate200),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: AppTheme.slate200),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 13,
+              ),
             ),
           ),
-        ],
+        ]),
+        const SizedBox(height: 18),
+        // The schedule's own problems are listed under it.
+        _part(_ApplyPart.schedule, message: _scheduleProblems.isEmpty, [
+          const StudentSectionLabel('YOUR CLASS SCHEDULE'),
+          const SizedBox(height: 4),
+          Text(
+            ClassScheduleEditor.canScan(widget.scheduleReader)
+                ? 'Upload your class schedule (a screenshot, a PDF or a photo of '
+                      'the printed copy). Your classes are scanned automatically '
+                      'and cannot be edited manually. If you are approved, it '
+                      'becomes your schedule in SAIS.'
+                : 'Upload your class schedule (a screenshot, a PDF or a photo of '
+                      'the printed copy), then type your classes as they appear '
+                      'on it. The Head checks them against the file. If you are '
+                      'approved, it becomes your schedule in SAIS.',
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppTheme.slate500,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ClassScheduleEditor(
+            controller: _schedule,
+            // The account id is the Firebase uid the upload is checked
+            // against.
+            ownerId: state.currentUser?.id ?? '',
+            // One file is read at a time: starting one read stops the other.
+            enabled: !_submitting && !_scanningId,
+            readOnly: true,
+            askUnits: true,
+            reader: widget.scheduleReader,
+          ),
+          if (_scheduleProblems.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _scheduleProblems.take(4).join('\n'),
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppTheme.red500,
+                  height: 1.4,
+                ),
+              ),
+            ),
+        ]),
+        const SizedBox(height: 22),
+        _part(_ApplyPart.form, [_applicationFormSection(state)]),
+        const SizedBox(height: 18),
+        _part(_ApplyPart.skills, _buildSkillsSection(state)),
+        const SizedBox(height: 22),
+        _part(_ApplyPart.requirements, [
+          const StudentSectionLabel('REQUIREMENTS'),
+          const SizedBox(height: 10),
+          if (_otherRequirements.isEmpty)
+            const Text(
+              'No other documents are needed for this call.',
+              style: TextStyle(fontSize: 12, color: AppTheme.slate500),
+            )
+          else ...[
+            for (final req in _otherRequirements) _requirementTile(req, state),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.blue50,
+                border: Border.all(color: AppTheme.blue500),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline,
+                    size: 16,
+                    color: AppTheme.blue500,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${_otherRequirements.where(_uploaded.containsKey).length}'
+                      '/${_otherRequirements.length} required documents uploaded',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.blue500,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ]),
         const SizedBox(height: 18),
         Container(
           width: double.infinity,
@@ -2327,6 +2423,11 @@ class _ApplyDialogState extends State<ApplyDialog> {
       initialData: _applicationForm,
       initialPhotoBytes: _photoBytes,
       initialPhotoExt: _photoExt,
+      // A send stopped on it: what's left shows in red at once.
+      markProblems:
+          _showMissed &&
+          _applicationForm != null &&
+          _problemIn(_ApplyPart.form) != null,
     );
     if (draft == null || !mounted) return;
     setState(() {
@@ -2556,16 +2657,20 @@ class _ApplyDialogState extends State<ApplyDialog> {
     final uploading = _uploading.contains(req);
     final busyTile = scanning || uploading;
     final kept = _kept.contains(req);
+    final missed = _showMissed && uploaded == null && !busyTile;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: AppTheme.slate50,
+          color: missed ? Colors.white : AppTheme.slate50,
           border: Border.all(
-            color: uploaded == null || kept
+            color: missed
+                ? AppTheme.red500
+                : uploaded == null || kept
                 ? AppTheme.slate200
                 : AppTheme.emerald500,
+            width: missed ? 1.5 : 1,
           ),
           borderRadius: BorderRadius.circular(8),
         ),

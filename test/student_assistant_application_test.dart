@@ -914,15 +914,42 @@ void main() {
       await tester.tap(submit);
       await tester.pumpAndSettle();
 
+      // In the notice and under the class schedule, marked red.
       expect(
         find.text(
           'Your class schedule adds up to 18 units this term. Students '
           "carrying more than 15 units can't apply.",
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       // Nothing was sent.
       expect(store.applications['app_stu1_2026-2027'], isNull);
+
+      // Typing in the skills box outlines that part too (text left in it
+      // isn't a skill yet), and the box keeps its focus as it does.
+      final skillsBox = find.widgetWithText(
+        TextField,
+        'Search skills or add your own...',
+      );
+      await tester.ensureVisible(skillsBox);
+      final box = find.descendant(
+        of: skillsBox,
+        matching: find.byType(EditableText),
+      );
+      // The same box before and after its part is outlined: not rebuilt.
+      final before = tester.state<EditableTextState>(box);
+      await tester.enterText(skillsBox, 'G');
+      await tester.pump();
+      expect(
+        find.text('Tap Add to keep "G" as a skill, or clear the skills box.'),
+        findsOneWidget,
+      );
+      expect(tester.state<EditableTextState>(box), same(before));
+      expect(tester.widget<EditableText>(box).focusNode.hasFocus, isTrue);
+      await tester.enterText(skillsBox, '');
+      await tester.pump();
+      expect(find.textContaining('Tap Add to keep'), findsNothing);
+      expect(tester.state<EditableTextState>(box), same(before));
     });
 
     testWidgets('skills picker stays compact, searches, and toggles skills', (

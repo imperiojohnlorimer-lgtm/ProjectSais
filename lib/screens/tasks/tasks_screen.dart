@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../widgets/shared_widgets.dart';
 import 'assign_task_sheet.dart';
 import 'manage_categories_dialog.dart';
@@ -19,6 +20,36 @@ class _TasksScreenState extends State<TasksScreen> {
   String _filterStatus = 'All';
   String _search = '';
   final Set<String> _pendingIds = {};
+
+  /// The task a tapped notification is about: the list opens on its
+  /// status and it glows.
+  String? _focusId;
+
+  /// The highlight has run: every card needn't be built any more, and a card
+  /// shown again later doesn't glow again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('tasks');
+    if (_focusId == null) return;
+    final task = state.filteredTasks.where((t) => t.id == _focusId).firstOrNull;
+    if (task != null) _filterStatus = _filterOf(task);
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+  }
+
+  /// The status filter [t] is listed under.
+  static String _filterOf(Task t) {
+    if (t.isArchived) return 'Archived';
+    for (final s in _statuses) {
+      if (s != 'All' && s != 'Archived' && _inFilter(t, s)) return s;
+    }
+    return 'All';
+  }
 
   // A Completed task is split by the supervisor's check of it: waiting
   // under "For Approval", then "Approved". A rejected one is back in
@@ -118,6 +149,9 @@ class _TasksScreenState extends State<TasksScreen> {
         : completedCount / liveTasks.length;
 
     return CustomScrollView(
+      // Every card is built while one is focused, so it can be scrolled
+      // to however far down it is.
+      cacheExtent: tasks.any((t) => t.id == _focusId) ? 100000 : null,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -281,62 +315,35 @@ class _TasksScreenState extends State<TasksScreen> {
             sliver: SliverList.list(
               children: [
                 for (int i = 0; i < tasks.length; i++) ...[
-                  _TaskCard(
-                    task: tasks[i],
-                    role: role,
-                    isBusy: _pendingIds.contains(tasks[i].id),
-                    onStatusChange: (newStatus) async {
-                      final taskId = tasks[i].id;
-                      setState(() => _pendingIds.add(taskId));
-                      final saved = await state.updateTaskStatus(
-                        taskId,
-                        newStatus,
-                      );
-                      if (!context.mounted) return;
-                      setState(() => _pendingIds.remove(taskId));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            saved
-                                ? 'Task status updated to "$newStatus"'
-                                : "Couldn't update the task. Check your "
-                                      'connection and try again.',
-                          ),
-                          backgroundColor: saved
-                              ? AppTheme.blue500
-                              : AppTheme.red500,
-                          duration: const Duration(seconds: 2),
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          margin: const EdgeInsets.all(16),
-                        ),
-                      );
-                    },
-                    onDelete: () async {
-                      // Taken now: the list may have changed by the answer.
-                      final taskId = tasks[i].id;
-                      final ok = await showConfirmDialog(
-                        context,
-                        title: 'Delete Task',
-                        message: 'Delete this task?',
-                        confirmLabel: 'Delete',
-                      );
-                      if (ok && context.mounted) {
+                  FocusHighlight(
+                    key: ValueKey(tasks[i].id),
+                    active: tasks[i].id == _focusId,
+                    onDone: _focusShown,
+                    radius: 18,
+                    child: _TaskCard(
+                      task: tasks[i],
+                      role: role,
+                      isBusy: _pendingIds.contains(tasks[i].id),
+                      onStatusChange: (newStatus) async {
+                        final taskId = tasks[i].id;
                         setState(() => _pendingIds.add(taskId));
-                        final deleted = await state.deleteTask(taskId);
+                        final saved = await state.updateTaskStatus(
+                          taskId,
+                          newStatus,
+                        );
                         if (!context.mounted) return;
                         setState(() => _pendingIds.remove(taskId));
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              deleted
-                                  ? 'Task deleted successfully'
-                                  : "Couldn't delete the task. Check your "
+                              saved
+                                  ? 'Task status updated to "$newStatus"'
+                                  : "Couldn't update the task. Check your "
                                         'connection and try again.',
                             ),
-                            backgroundColor: AppTheme.red500,
+                            backgroundColor: saved
+                                ? AppTheme.blue500
+                                : AppTheme.red500,
                             duration: const Duration(seconds: 2),
                             behavior: SnackBarBehavior.floating,
                             shape: RoundedRectangleBorder(
@@ -345,62 +352,97 @@ class _TasksScreenState extends State<TasksScreen> {
                             margin: const EdgeInsets.all(16),
                           ),
                         );
-                      }
-                    },
-                    onReview: role == 'Supervisor'
-                        ? (approve) =>
-                              _reviewTask(context, state, tasks[i], approve)
-                        : null,
-                    onArchive: role == 'Supervisor'
-                        ? () async {
-                            final willArchive = !tasks[i].isArchived;
-                            final taskId = tasks[i].id;
-                            final ok = await showConfirmDialog(
-                              context,
-                              title: willArchive
-                                  ? 'Archive Task'
-                                  : 'Restore Task',
-                              message: willArchive
-                                  ? 'Archive this task? It will be moved out of the active list.'
-                                  : 'Restore this task back to the active list?',
-                              confirmLabel: willArchive ? 'Archive' : 'Restore',
-                              confirmColor: willArchive
-                                  ? AppTheme.slate600
-                                  : AppTheme.emerald500,
-                            );
-                            if (!ok || !context.mounted) return;
-                            setState(() => _pendingIds.add(taskId));
-                            final saved = await state.setTaskArchived(
-                              taskId,
-                              willArchive,
-                            );
-                            if (!context.mounted) return;
-                            setState(() => _pendingIds.remove(taskId));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  !saved
-                                      ? "Couldn't update the task. Check "
-                                            'your connection and try again.'
-                                      : willArchive
-                                      ? 'Task archived'
-                                      : 'Task restored',
-                                ),
-                                backgroundColor: !saved
-                                    ? AppTheme.red500
-                                    : willArchive
+                      },
+                      onDelete: () async {
+                        // Taken now: the list may have changed by the answer.
+                        final taskId = tasks[i].id;
+                        final ok = await showConfirmDialog(
+                          context,
+                          title: 'Delete Task',
+                          message: 'Delete this task?',
+                          confirmLabel: 'Delete',
+                        );
+                        if (ok && context.mounted) {
+                          setState(() => _pendingIds.add(taskId));
+                          final deleted = await state.deleteTask(taskId);
+                          if (!context.mounted) return;
+                          setState(() => _pendingIds.remove(taskId));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                deleted
+                                    ? 'Task deleted successfully'
+                                    : "Couldn't delete the task. Check your "
+                                          'connection and try again.',
+                              ),
+                              backgroundColor: AppTheme.red500,
+                              duration: const Duration(seconds: 2),
+                              behavior: SnackBarBehavior.floating,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              margin: const EdgeInsets.all(16),
+                            ),
+                          );
+                        }
+                      },
+                      onReview: role == 'Supervisor'
+                          ? (approve) =>
+                                _reviewTask(context, state, tasks[i], approve)
+                          : null,
+                      onArchive: role == 'Supervisor'
+                          ? () async {
+                              final willArchive = !tasks[i].isArchived;
+                              final taskId = tasks[i].id;
+                              final ok = await showConfirmDialog(
+                                context,
+                                title: willArchive
+                                    ? 'Archive Task'
+                                    : 'Restore Task',
+                                message: willArchive
+                                    ? 'Archive this task? It will be moved out of the active list.'
+                                    : 'Restore this task back to the active list?',
+                                confirmLabel: willArchive
+                                    ? 'Archive'
+                                    : 'Restore',
+                                confirmColor: willArchive
                                     ? AppTheme.slate600
                                     : AppTheme.emerald500,
-                                duration: const Duration(seconds: 2),
-                                behavior: SnackBarBehavior.floating,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                              );
+                              if (!ok || !context.mounted) return;
+                              setState(() => _pendingIds.add(taskId));
+                              final saved = await state.setTaskArchived(
+                                taskId,
+                                willArchive,
+                              );
+                              if (!context.mounted) return;
+                              setState(() => _pendingIds.remove(taskId));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    !saved
+                                        ? "Couldn't update the task. Check "
+                                              'your connection and try again.'
+                                        : willArchive
+                                        ? 'Task archived'
+                                        : 'Task restored',
+                                  ),
+                                  backgroundColor: !saved
+                                      ? AppTheme.red500
+                                      : willArchive
+                                      ? AppTheme.slate600
+                                      : AppTheme.emerald500,
+                                  duration: const Duration(seconds: 2),
+                                  behavior: SnackBarBehavior.floating,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  margin: const EdgeInsets.all(16),
                                 ),
-                                margin: const EdgeInsets.all(16),
-                              ),
-                            );
-                          }
-                        : null,
+                              );
+                            }
+                          : null,
+                    ),
                   ),
                   if (i < tasks.length - 1) const SizedBox(height: 12),
                 ],

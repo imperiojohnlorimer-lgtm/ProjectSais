@@ -2330,6 +2330,7 @@ class AppState extends ChangeNotifier {
   /// reports, notifications). The reference data every role loads (offices,
   /// departments, skills, announcements) stays.
   void _forgetAccountData() {
+    focusTarget = null;
     users = [];
     students = [];
     attendance = [];
@@ -2388,6 +2389,9 @@ class AppState extends ChangeNotifier {
   bool sessionChecked = false;
 
   void setTab(String tab) {
+    // An item to show on another page is dropped: going there later from
+    // the menu shouldn't jump to it.
+    if (focusTarget != null && focusTarget!.tab != tab) focusTarget = null;
     activeTab = tab;
     notifyListeners();
   }
@@ -4583,6 +4587,7 @@ class AppState extends ChangeNotifier {
               '$studentName logged "${log.title}" for $when. Approve or '
               'reject it on the Tasks screen.',
           type: 'task',
+          refId: log.id,
           createdAt: _formattedToday(),
         ),
       );
@@ -5572,8 +5577,10 @@ class AppState extends ChangeNotifier {
       ('payroll_requirement', 'Supervisor') => 'dtr_accomplishment_report',
       // A corrected copy came in: the Head's Payroll Requirements.
       ('payroll_requirement', 'Head') => 'payroll_requirements',
-      // Something returned or needed: My Pay on the dashboard.
-      ('payroll_requirement', 'Student Assistant') => 'dashboard',
+      // Something returned or needed: the My Pay page.
+      ('payroll_requirement', 'Student Assistant') => 'my_pay',
+      // A payout, approved or released: My Pay.
+      ('payroll', 'Student Assistant') => 'my_pay',
       // "Payroll ready to approve": the Admin's Payroll page.
       ('payroll', 'Admin') => 'payroll',
       // A student's answer about continuing next term: the Rehiring page.
@@ -5586,6 +5593,29 @@ class AppState extends ChangeNotifier {
       ('system', _) => 'profile',
       _ => null,
     };
+  }
+
+  /// The item a tapped notification is about, for the page it opened to
+  /// show (open, scroll to, highlight). Taken by that page.
+  ({String tab, String id})? focusTarget;
+
+  /// The id to focus on [tab], if a notification just opened it.
+  String? focusFor(String tab) =>
+      focusTarget?.tab == tab ? focusTarget!.id : null;
+
+  /// The page has shown its focused item.
+  void clearFocus() => focusTarget = null;
+
+  /// Opens what [n] is about: its page, and the item there when the
+  /// notification names one ([AppNotification.refId]). Returns whether
+  /// there was a page to open.
+  bool openNotification(AppNotification n) {
+    final tab = notificationTab(n);
+    if (tab == null) return false;
+    final ref = n.refId;
+    focusTarget = ref == null || ref.isEmpty ? null : (tab: tab, id: ref);
+    setTab(tab);
+    return true;
   }
 
   void markNotificationRead(String id) {
@@ -6427,6 +6457,7 @@ class AppState extends ChangeNotifier {
           title: 'New Task Assigned',
           message: 'You have been assigned "${task.title}".',
           type: 'task',
+          refId: task.id,
           createdAt: _formattedToday(),
         ),
       );
@@ -6542,6 +6573,7 @@ class AppState extends ChangeNotifier {
                       'reject it on the Tasks screen.'
                 : '${existingTask.assignedToName ?? "A student"} marked "${existingTask.title}" as $status.',
             type: 'task',
+            refId: existingTask.id,
             createdAt: _formattedToday(),
           ),
         );
@@ -6611,6 +6643,7 @@ class AppState extends ChangeNotifier {
                     'it back to In Progress.'
                     '${reason.isEmpty ? '' : ' Reason: $reason'}',
           type: 'task',
+          refId: task.id,
           createdAt: _formattedToday(),
         ),
       );
@@ -6733,6 +6766,7 @@ class AppState extends ChangeNotifier {
             title: 'New Report Submitted',
             message: '$assistantName submitted a report: ${report.title}.',
             type: 'report',
+            refId: report.id,
             createdAt: _formattedToday(),
           ),
         );
@@ -6791,6 +6825,7 @@ class AppState extends ChangeNotifier {
             message:
                 'Your report "${old.title}" was $status.${feedback != null ? " Feedback: $feedback" : ""}',
             type: 'report',
+            refId: old.id,
             createdAt: _formattedToday(),
           ),
         );
@@ -6870,6 +6905,7 @@ class AppState extends ChangeNotifier {
           message:
               '${currentUser?.name ?? "A supervisor"} sent "$title" for $studentName.',
           type: 'head_forward',
+          refId: forwardId,
           createdAt: _formattedToday(),
         ),
       );

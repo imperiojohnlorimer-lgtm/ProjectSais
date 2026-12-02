@@ -9,11 +9,13 @@ import 'package:projectsais/models/app_state.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/screens/accounts/head_forwards_screen.dart';
 import 'package:projectsais/screens/accounts/payroll_requirements_screen.dart';
+import 'package:projectsais/screens/pay/my_pay_screen.dart';
 import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/services/supabase_storage_service.dart';
 import 'package:projectsais/utils/file_names.dart';
 import 'dart:typed_data';
 import 'package:projectsais/theme/app_theme.dart';
+import 'package:projectsais/widgets/focus_highlight.dart';
 
 class _Store extends FirestoreService {
   final notifications = <Map<String, dynamic>>[];
@@ -45,6 +47,12 @@ class _Store extends FirestoreService {
 
   @override
   Future<List<String>> getHeadIds() async => ['head1'];
+
+  final deletedCorrections = <String>[];
+
+  @override
+  Future<void> deletePayrollCorrection(String id) async =>
+      deletedCorrections.add(id);
 }
 
 const _term = '1st Semester, AY 2026-2027';
@@ -320,6 +328,210 @@ void main() {
       final r = req(PayrollRequirement.requirementsKey);
       expect(r.isResent, isTrue);
       expect(r.files.first.name, 'Corrected copy');
+    });
+  });
+
+  group('taking a sent copy back', () {
+    const copy = PayrollCorrection(
+      id: 'sa1_1765000000000',
+      studentId: 'sa1',
+      studentName: 'Ana Reyes',
+      key: 'requirements',
+      fileName: 'wrong.pdf',
+      storagePath: 'applications/sa1/1765000000000/wrong.pdf',
+    );
+    PayrollCheck check(String status, {String fileRef = 'app1'}) =>
+        PayrollCheck(
+          studentId: 'sa1',
+          items: {
+            PayrollRequirement.requirementsKey: PayrollCheckMark(
+              status: status,
+              by: 'Hana Head',
+              at: '2026-12-02T09:00:00.000',
+              fileRef: fileRef,
+            ),
+          },
+        );
+
+    setUp(() {
+      state
+        ..currentUser = _ana
+        ..payrollCorrections = [copy];
+    });
+
+    test('a copy the Head hasn\'t decided on can be taken back', () async {
+      state.payrollChecks = [check(PayrollCheckMark.returned)];
+      expect(state.canWithdrawPayrollCorrection(copy), isTrue);
+      expect(await state.withdrawPayrollCorrection(copy), isNull);
+      expect(store.deletedCorrections, [copy.id]);
+      expect(state.myPayrollCorrections, isEmpty);
+      // Back to "returned, nothing sent": the upload shows again.
+      expect(state.myPay!.items.first.canSendCorrection, isTrue);
+    });
+
+    test('not once the Head checked it, or returned this very copy', () async {
+      state.payrollChecks = [check(PayrollCheckMark.checked, fileRef: copy.id)];
+      expect(state.canWithdrawPayrollCorrection(copy), isFalse);
+      state.payrollChecks = [
+        check(PayrollCheckMark.returned, fileRef: copy.id),
+      ];
+      expect(state.canWithdrawPayrollCorrection(copy), isFalse);
+      expect(
+        await state.withdrawPayrollCorrection(copy),
+        'This copy can no longer be taken back.',
+      );
+      expect(store.deletedCorrections, isEmpty);
+    });
+
+    testWidgets('My Pay shows the files and the copy to take back', (
+      tester,
+    ) async {
+      state.payrollChecks = [check(PayrollCheckMark.returned)];
+      // Her own upload is listed; the Endorsement Letter, kept in the
+      // Head's folder (she can't open it), isn't.
+      final hired = state.applications.single;
+      state.applications = [
+        Application(
+          id: hired.id,
+          announcementId: hired.announcementId,
+          announcementTitle: hired.announcementTitle,
+          applicantId: hired.applicantId,
+          applicantName: hired.applicantName,
+          appliedAt: hired.appliedAt,
+          status: hired.status,
+          submittedDocuments: [
+            ApplicationDocument(
+              id: 'd1',
+              applicationId: 'app1',
+              requirementName: 'Certificate of Registration',
+              fileName: 'cor.pdf',
+              storagePath: 'applications/sa1/1765000000000/cor.pdf',
+              uploadedAt: '2026-07-20T10:00:00.000',
+            ),
+            ApplicationDocument(
+              id: 'd2',
+              applicationId: 'app1',
+              requirementName: 'Endorsement Letter',
+              fileName: 'endorsement-letter-ana.docx',
+              storagePath:
+                  'applications/head1/app1/d2/endorsement-letter-ana.docx',
+              uploadedAt: '2026-07-25T10:00:00.000',
+            ),
+          ],
+        ),
+      ];
+      tester.view.physicalSize = const Size(1200, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp(
+            theme: AppTheme.theme,
+            home: const Scaffold(body: MyPayScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Your files'), findsOneWidget);
+      expect(find.text('Certificate of Registration'), findsOneWidget);
+      expect(find.text('wrong.pdf'), findsOneWidget);
+      expect(find.text('cor.pdf'), findsOneWidget);
+      expect(find.text('endorsement-letter-ana.docx'), findsNothing);
+      expect(find.text('Take back'), findsOneWidget);
+
+      await tester.tap(find.text('Take back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Take back'));
+      await tester.pumpAndSettle();
+      expect(store.deletedCorrections, [copy.id]);
+      expect(find.text('Upload corrected copy'), findsOneWidget);
+    });
+  });
+
+  group('a notification opens its item', () {
+    AppNotification notice(String type, {String? refId}) => AppNotification(
+      id: 'n1',
+      userId: 'head1',
+      title: 'New copy to check',
+      message: 'Ana Reyes sent a corrected copy.',
+      type: type,
+      createdAt: 'Dec 3, 2026',
+      refId: refId,
+    );
+
+    Future<void> pump(WidgetTester tester, Widget screen) async {
+      tester.view.physicalSize = const Size(1400, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp(
+            theme: AppTheme.theme,
+            home: Scaffold(body: screen),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    test('payroll notices name the student they are about', () async {
+      final dtr = req(PayrollRequirement.dtrKey(2026, 9));
+      await state.checkPayrollRequirement(row(), dtr);
+      await Future<void>.delayed(Duration.zero);
+      expect(toUser('sv1').single['refId'], 'sa1');
+    });
+
+    test('opening one keeps its item for that page only', () {
+      expect(
+        state.openNotification(notice('payroll_requirement', refId: 'sa1')),
+        isTrue,
+      );
+      expect(state.activeTab, 'payroll_requirements');
+      expect(state.focusFor('payroll_requirements'), 'sa1');
+      expect(state.focusFor('head_forwards'), isNull);
+      // Going elsewhere drops it: coming back from the menu later doesn't
+      // jump to it.
+      state.setTab('dashboard');
+      expect(state.focusTarget, isNull);
+      // An older notification without one just opens the page.
+      state.openNotification(notice('payroll_requirement'));
+      expect(state.activeTab, 'payroll_requirements');
+      expect(state.focusTarget, isNull);
+    });
+
+    testWidgets('Payroll Requirements opens on the student, card open', (
+      tester,
+    ) async {
+      state.openNotification(notice('payroll_requirement', refId: 'sa1'));
+      await pump(tester, const PayrollRequirementsScreen());
+      // Open without a tap: the checklist shows.
+      expect(find.text('Certificate of Registration'), findsWidgets);
+      expect(state.focusTarget, isNull);
+      // Once it has glowed, the page lets go of it: a term or tab change
+      // and back doesn't open and highlight it again.
+      expect(
+        tester
+            .widgetList<FocusHighlight>(find.byType(FocusHighlight))
+            .where((h) => h.active),
+        isEmpty,
+      );
+    });
+
+    testWidgets('Sent to Head opens the group holding the forward', (
+      tester,
+    ) async {
+      state.openNotification(notice('head_forward', refId: 'f1'));
+      expect(state.activeTab, 'head_forwards');
+      await pump(tester, const HeadForwardsScreen());
+      expect(find.textContaining('Waiting for your check'), findsOneWidget);
+      expect(state.focusTarget, isNull);
+    });
+
+    testWidgets('without a notification, cards start closed', (tester) async {
+      await pump(tester, const HeadForwardsScreen());
+      expect(find.textContaining('Waiting for your check'), findsNothing);
     });
   });
 

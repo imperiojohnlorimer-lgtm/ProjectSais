@@ -235,7 +235,13 @@ class SpNotificationsScreen extends StatelessWidget {
                       if (mentioned != null) {
                         showAnnouncementDetailsDialog(context, mentioned);
                       } else if (tab != null) {
-                        (onOpen ?? state.setTab)(tab);
+                        if (onOpen != null) {
+                          onOpen!(tab);
+                        } else {
+                          // The page, and the item it's about when the
+                          // notification names one.
+                          state.openNotification(n);
+                        }
                       }
                     },
                   );

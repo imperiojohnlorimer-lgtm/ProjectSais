@@ -593,7 +593,8 @@ void main() {
           'Upload a clear photo of the front of your MarSU school ID so your '
           'Student ID can be scanned.',
         ),
-        findsOneWidget,
+        // In the notice and on the Student ID part, marked red.
+        findsNWidgets(2),
       );
       expect(store.applications, isEmpty);
     });
@@ -669,7 +670,8 @@ void main() {
         find.text(
           'Type your Student ID as printed on your school ID (like 23B0626).',
         ),
-        findsOneWidget,
+        // In the notice and on the Student ID part, marked red.
+        findsNWidgets(2),
       );
       expect(store.applications, isEmpty);
     });

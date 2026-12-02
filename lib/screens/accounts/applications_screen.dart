@@ -16,6 +16,7 @@ import '../../widgets/application_form_actions.dart';
 import '../../widgets/application_status.dart';
 import '../../widgets/class_schedule_summary.dart';
 import '../../widgets/document_preview.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../utils/list_print.dart';
 import '../../widgets/export_list_button.dart';
 import '../../widgets/shared_widgets.dart';
@@ -103,6 +104,29 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
   /// Pending applications ticked to send to screening.
   final _selected = <String>{};
   bool _sending = false;
+
+  /// The application a tapped notification is about: opened and
+  /// highlighted (under Archived when it was archived).
+  String? _focusId;
+
+  /// The highlight has run: a card shown again later isn't opened again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('applications');
+    if (_focusId != null) {
+      final archived = state.currentApplications.any(
+        (a) => a.id == _focusId && a.isArchived,
+      );
+      if (archived) statusFilter = _archived;
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
+  }
 
   User? _applicantFor(AppState state, Application app) {
     for (final user in state.users) {
@@ -392,22 +416,30 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
           )
         else
           ...apps.map(
-            (a) => _AdminApplicationCard(
+            (a) => FocusHighlight(
               key: ValueKey(a.id),
-              app: a,
-              state: state,
-              ctx: context,
-              matches: matches[a.id]!,
-              chosenRequest: chosenRequest,
-              onAssess: widget.onAssess,
-              selectable: a.status == Application.pending,
-              selected: _selected.contains(a.id),
-              onSelected: _sending
-                  ? null
-                  : (value) => setState(
-                      () =>
-                          value ? _selected.add(a.id) : _selected.remove(a.id),
-                    ),
+              active: a.id == _focusId,
+              onDone: _focusShown,
+              // The card's own space above (its folder tab) and below.
+              inset: const EdgeInsets.only(top: 22, bottom: 14),
+              child: _AdminApplicationCard(
+                focused: a.id == _focusId,
+                app: a,
+                state: state,
+                ctx: context,
+                matches: matches[a.id]!,
+                chosenRequest: chosenRequest,
+                onAssess: widget.onAssess,
+                selectable: a.status == Application.pending,
+                selected: _selected.contains(a.id),
+                onSelected: _sending
+                    ? null
+                    : (value) => setState(
+                        () => value
+                            ? _selected.add(a.id)
+                            : _selected.remove(a.id),
+                      ),
+              ),
             ),
           ),
       ],
@@ -1511,9 +1543,12 @@ class _AdminApplicationCard extends StatefulWidget {
   final bool selected;
   final ValueChanged<bool>? onSelected;
 
+  /// A tapped notification is about it: starts open.
+  final bool focused;
+
   const _AdminApplicationCard({
-    super.key,
     required this.app,
+    this.focused = false,
     required this.state,
     required this.ctx,
     this.matches = const [],
@@ -1548,7 +1583,7 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
 
   /// Cards start closed (name, status and date only), so a long list
   /// isn't a wall of details; the Head opens the one they're working on.
-  bool _open = false;
+  late bool _open = widget.focused;
 
   void _toggle() => setState(() => _open = !_open);
 

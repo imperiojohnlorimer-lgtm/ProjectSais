@@ -250,6 +250,19 @@ void main() {
       );
       expect(issues, contains('Enter a valid number for total siblings.'));
     });
+
+    test('fieldProblems names the field of each problem, in order', () {
+      final form = _sampleForm().copyWith(
+        surname: '',
+        gwa: '6.50',
+        siblings: const [SiblingEntry(name: 'Ben', age: 'x')],
+      );
+      final byField = form.fieldProblems();
+      expect(byField.keys.first, 'surname');
+      expect(byField['gwa'], 'Enter a valid GWA between 1.00 and 5.00.');
+      expect(byField['siblings.0.age'], 'Enter a valid age for sibling 1.');
+      expect(form.problems(), byField.values.toList());
+    });
   });
 
   group('ApplicationFormDocumentService', () {
@@ -465,9 +478,10 @@ void main() {
       await tester.ensureVisible(submitBtn);
       await tester.tap(submitBtn);
       await tester.pumpAndSettle();
+      // Said in the notice and on the Application Form part, marked red.
       expect(
         find.text('Please fill out the Application Form before submitting.'),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(store.applications, isEmpty);
 
@@ -690,6 +704,93 @@ void main() {
       expect(tester.widget<TextField>(totalSibsFinder).controller!.text, '');
       await tester.enterText(totalSibsFinder, '4x');
       expect(tester.widget<TextField>(totalSibsFinder).controller!.text, '4');
+    });
+
+    testWidgets('a Save that stops marks every field left, until it is fixed', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      _ignoreOverflow();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.theme,
+          home: Scaffold(
+            body: ApplicationFormDialog(
+              user: _student,
+              academicYear: '2026-2027',
+              semester: '1st Semester',
+              studentNumber: '23B0626',
+              initialData: _sampleForm().copyWith(
+                religion: '',
+                reasonsForAvailing: '',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enter your religion.'), findsNothing);
+
+      await tester.ensureVisible(find.text('Save Form'));
+      await tester.tap(find.text('Save Form'));
+      await tester.pumpAndSettle();
+      // Each under its own field, and the footer counts them.
+      expect(find.text('Enter your religion.'), findsOneWidget);
+      expect(
+        find.text(
+          'Enter your reason(s) for availing Student Assistantship.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Check the 2 fields marked in red.'), findsOneWidget);
+      // Scrolled back up to the first one.
+      expect(
+        tester.getTopLeft(find.text('Enter your religion.')).dy,
+        lessThan(1400),
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Religion *'),
+        'Roman Catholic',
+      );
+      await tester.pump();
+      expect(find.text('Enter your religion.'), findsNothing);
+      expect(
+        find.text(
+          'Enter your reason(s) for availing Student Assistantship.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opened from a send that stopped on it, what is left is '
+        'marked at once', (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      _ignoreOverflow();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.theme,
+          home: Scaffold(
+            body: ApplicationFormDialog(
+              user: _student,
+              academicYear: '2026-2027',
+              semester: '1st Semester',
+              studentNumber: '23B0626',
+              initialData: _sampleForm().copyWith(religion: ''),
+              markProblems: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enter your religion.'), findsOneWidget);
+      expect(find.text('Check the field marked in red.'), findsOneWidget);
     });
 
     testWidgets('Student Number stays locked even before Student ID is '

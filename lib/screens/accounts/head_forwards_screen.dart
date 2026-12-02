@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/document_preview.dart';
+import '../../widgets/focus_highlight.dart';
 import 'payroll_requirements_screen.dart' show askForPayrollNote;
 import '../../widgets/shared_widgets.dart';
 
@@ -25,6 +26,25 @@ class _HeadForwardsScreenState extends State<HeadForwardsScreen> {
   // 'All' | 'Unreviewed' | 'Reviewed'
   String _statusFilter = 'All';
   String _search = '';
+
+  /// The forward a tapped notification is about: its student's group
+  /// opens and it glows. Filters start cleared, so it's listed.
+  String? _focusId;
+
+  /// The highlight has run: a group shown again later isn't opened again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('head_forwards');
+    if (_focusId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
+  }
 
   static const Map<String, String> _typeLabels = {
     'All': 'All',
@@ -264,6 +284,8 @@ class _HeadForwardsScreenState extends State<HeadForwardsScreen> {
                       items: byStudent[group]!,
                       state: state,
                       dtrs: dtrs,
+                      focusId: _focusId,
+                      onFocusShown: _focusShown,
                     ),
               ],
             ),
@@ -323,12 +345,18 @@ class _StudentGroup extends StatefulWidget {
   final Map<String, ({PayrollRecord row, PayrollRequirement requirement})>
   dtrs;
 
+  /// A forward to open the group on and highlight.
+  final String? focusId;
+  final VoidCallback? onFocusShown;
+
   const _StudentGroup({
     super.key,
     required this.studentName,
     required this.items,
     required this.state,
     required this.dtrs,
+    this.focusId,
+    this.onFocusShown,
   });
 
   @override
@@ -336,7 +364,9 @@ class _StudentGroup extends StatefulWidget {
 }
 
 class _StudentGroupState extends State<_StudentGroup> {
-  bool _expanded = false;
+  late bool _expanded =
+      widget.focusId != null &&
+      widget.items.any((f) => f.id == widget.focusId);
 
   @override
   Widget build(BuildContext context) {
@@ -448,11 +478,19 @@ class _StudentGroupState extends State<_StudentGroup> {
               child: Column(
                 children: widget.items
                     .map(
-                      (f) => _ForwardTile(
+                      (f) => Padding(
                         key: ValueKey(f.id),
-                        item: f,
-                        state: widget.state,
-                        dtr: widget.dtrs[f.id],
+                        padding: const EdgeInsets.only(top: 10),
+                        child: FocusHighlight(
+                          active: f.id == widget.focusId,
+                          onDone: widget.onFocusShown,
+                          radius: 12,
+                          child: _ForwardTile(
+                            item: f,
+                            state: widget.state,
+                            dtr: widget.dtrs[f.id],
+                          ),
+                        ),
                       ),
                     )
                     .toList(),
@@ -474,7 +512,6 @@ class _ForwardTile extends StatefulWidget {
   final ({PayrollRecord row, PayrollRequirement requirement})? dtr;
 
   const _ForwardTile({
-    super.key,
     required this.item,
     required this.state,
     this.dtr,
@@ -784,7 +821,6 @@ class _ForwardTileState extends State<_ForwardTile> {
         ? AppTheme.slate200
         : _accent.withValues(alpha: 0.28);
     return Container(
-      margin: const EdgeInsets.only(top: 10),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: item.reviewed ? AppTheme.slate50 : Colors.white,

@@ -531,10 +531,12 @@ void main() {
       expect(tabFor('head_forward', _head), 'head_forwards');
       expect(tabFor('office', _head), 'offices');
       expect(tabFor('system', _assistant), 'profile');
+      // Payroll notices and payouts: the My Pay page.
+      expect(tabFor('payroll_requirement', _assistant), 'my_pay');
+      expect(tabFor('payroll', _assistant), 'my_pay');
     });
 
     test('opens nothing when the message says it all', () {
-      expect(tabFor('payroll', _assistant), isNull);
       expect(tabFor('evaluation', _assistant), isNull);
       expect(tabFor('rehire', _assistant), isNull);
       expect(tabFor('head_forward', _supervisor), isNull);
@@ -579,11 +581,10 @@ void main() {
       tester,
     ) async {
       final opened = await pumpScreen(tester, [
-        _notif('n1', 'sa1', type: 'payroll'),
+        _notif('n1', 'sa1', type: 'evaluation'),
       ]);
 
       expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
-      expect(find.byIcon(Icons.payments_outlined), findsOneWidget);
       await tester.tap(find.text('Title n1'));
       await tester.pump();
 

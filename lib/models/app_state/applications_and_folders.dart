@@ -184,6 +184,7 @@ extension AppStateApplicationsAndFolders on AppState {
           message:
               '${app.applicantName} applied$again ${AppState._appliedFor(app)}.',
           type: 'application',
+          refId: app.id,
           createdAt: _formattedToday(),
         ),
       );
@@ -197,6 +198,7 @@ extension AppStateApplicationsAndFolders on AppState {
         message:
             'Your application ${AppState._appliedFor(app)} has been submitted.',
         type: 'application',
+        refId: app.id,
         createdAt: _formattedToday(),
       ),
     );
@@ -235,6 +237,7 @@ extension AppStateApplicationsAndFolders on AppState {
     return AppNotification(
       id: 'n_${DateTime.now().millisecondsSinceEpoch}_${app.applicantId}',
       userId: app.applicantId,
+      refId: app.id,
       title: title,
       message: message,
       type: 'application',

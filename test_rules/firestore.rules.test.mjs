@@ -954,6 +954,23 @@ test('a Student Assistant sends a corrected copy only while it is returned', asy
   await assertFails(setDoc(doc(as('stu'), 'payrollCorrections', 'stu_9'),
     copy({ studentId: 'stu', storagePath: 'applications/stu/1765000000000/cor.pdf' })));
   await assertFails(updateDoc(doc(as('sa'), 'payrollCorrections', 'sa_3'), { fileName: 'x.pdf' }));
+
+  // Taking it back: the owner, only while still returned.
+  await assertFails(deleteDoc(doc(as('stu'), 'payrollCorrections', 'sa_3')));
+  await assertSucceeds(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_10'), copy()));
+  await assertSucceeds(deleteDoc(doc(as('sa'), 'payrollCorrections', 'sa_10')));
+  // Not the copy the Head returned (it was decided on).
+  await assertSucceeds(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_11'), copy()));
+  await assertSucceeds(setDoc(doc(as('head'), 'payrollChecks', 'sa'), {
+    ...returned('Returned'),
+    items: { requirements: { status: 'Returned', by: 'Hana Head', at: '2026-12-03T00:00:00Z', fileRef: 'sa_11' } },
+  }));
+  await assertFails(deleteDoc(doc(as('sa'), 'payrollCorrections', 'sa_11')));
+  await assertSucceeds(deleteDoc(doc(as('sa'), 'payrollCorrections', 'sa_3')));
+  await assertSucceeds(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_3'), copy()));
+  await assertSucceeds(setDoc(doc(as('head'), 'payrollChecks', 'sa'), returned('Checked')));
+  await assertFails(deleteDoc(doc(as('sa'), 'payrollCorrections', 'sa_3')));
+  await assertSucceeds(deleteDoc(doc(as('head'), 'payrollCorrections', 'sa_3')));
 });
 
 test('a Student Assistant tells the Heads, and only them, a copy was sent', async () => {

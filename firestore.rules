@@ -1239,13 +1239,27 @@ service cloud.firestore {
         && requirementsReturned(request.auth.uid);
 
       allow update: if false;
-      allow delete: if isHead();
+      // The student takes a wrong copy back while the Head hasn't decided:
+      // still returned, and not the very copy the Head returned.
+      allow delete: if isHead()
+        || (
+          isStudentAssistant()
+          && resource.data.studentId == request.auth.uid
+          && requirementsReturned(request.auth.uid)
+          && returnedFileRef(request.auth.uid) != id
+        );
 
       function requirementsReturned(uid) {
         let check = /databases/$(database)/documents/payrollChecks/$(uid);
         return exists(check)
           && get(check).data.get('items', {}).get('requirements', {})
             .get('status', '') == 'Returned';
+      }
+
+      // The file the Head's mark on the requirements is about.
+      function returnedFileRef(uid) {
+        return get(/databases/$(database)/documents/payrollChecks/$(uid))
+          .data.get('items', {}).get('requirements', {}).get('fileRef', '');
       }
     }
 

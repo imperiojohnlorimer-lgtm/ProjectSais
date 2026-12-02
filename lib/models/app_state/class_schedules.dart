@@ -189,6 +189,7 @@ extension AppStateClassSchedules on AppState {
             title: 'Schedule Change Request',
             message: '${user.name} sent a new class schedule for approval.',
             type: 'schedule',
+            refId: request.id,
             createdAt: _formattedToday(),
           ),
         );

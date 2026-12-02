@@ -8,6 +8,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/philippine_dates.dart';
 import '../../widgets/class_schedule_summary.dart';
 import '../../widgets/document_preview.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only page: new class schedules Student Assistants sent from the
@@ -22,6 +23,26 @@ class ScheduleRequestsScreen extends StatefulWidget {
 
 class _ScheduleRequestsScreenState extends State<ScheduleRequestsScreen> {
   bool _history = false;
+
+  /// The request a tapped notification is about: opened and highlighted
+  /// (under History once decided).
+  String? _focusId;
+
+  /// The highlight has run: a card shown again later isn't opened again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('schedule_requests');
+    if (_focusId != null) {
+      _history = state.decidedScheduleRequests.any((r) => r.id == _focusId);
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +102,15 @@ class _ScheduleRequestsScreenState extends State<ScheduleRequestsScreen> {
             )
           else
             for (final request in shown) ...[
-              _RequestCard(key: ValueKey(request.id), request: request),
+              FocusHighlight(
+                key: ValueKey(request.id),
+                active: request.id == _focusId,
+                onDone: _focusShown,
+                child: _RequestCard(
+                  request: request,
+                  focused: request.id == _focusId,
+                ),
+              ),
               const SizedBox(height: 12),
             ],
         ],
@@ -150,7 +179,11 @@ class _ScheduleRequestsScreenState extends State<ScheduleRequestsScreen> {
 
 class _RequestCard extends StatefulWidget {
   final ScheduleRequest request;
-  const _RequestCard({super.key, required this.request});
+
+  /// A tapped notification is about it: starts open.
+  final bool focused;
+
+  const _RequestCard({required this.request, this.focused = false});
 
   @override
   State<_RequestCard> createState() => _RequestCardState();
@@ -161,7 +194,7 @@ class _RequestCardState extends State<_RequestCard> {
 
   /// Cards start closed (name, dates and a one-line summary); a tap opens
   /// the classes and the buttons. Kept per card by its key.
-  bool _open = false;
+  late bool _open = widget.focused;
 
   ScheduleRequest get request => widget.request;
 

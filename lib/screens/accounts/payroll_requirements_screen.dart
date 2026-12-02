@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/document_preview.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only screen: check each Student Assistant's payroll requirements
@@ -89,6 +90,10 @@ class _PayrollRequirementsScreenState extends State<PayrollRequirementsScreen> {
   String _search = '';
   bool _reminding = false;
 
+  /// The Student Assistant a tapped notification is about: shown (every
+  /// status), opened and highlighted.
+  String? _focusId;
+
   @override
   void initState() {
     super.initState();
@@ -97,9 +102,20 @@ class _PayrollRequirementsScreenState extends State<PayrollRequirementsScreen> {
         ? state.academicSemester
         : RehireRecord.terms.first;
     _academicYear = state.academicYear;
+    _focusId = state.focusFor('payroll_requirements');
+    if (_focusId != null) {
+      _show = _Show.all;
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
   }
 
   String get _termLabel => RehireRecord.termLabelFor(_academicYear, _semester);
+
+  /// The highlight has run: changing the term or tab and back doesn't open
+  /// and highlight the card again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
 
   static bool _shows(_Show show, PayrollRecord row) => switch (show) {
     _Show.notReady => row.status == 'Incomplete',
@@ -209,6 +225,8 @@ class _PayrollRequirementsScreenState extends State<PayrollRequirementsScreen> {
                     key: ValueKey('${row.studentId}|$_termLabel'),
                     row: row,
                     state: state,
+                    focused: row.studentId == _focusId,
+                    onFocusShown: _focusShown,
                   ),
             ],
           ),
@@ -873,10 +891,16 @@ class _StudentCard extends StatefulWidget {
   final PayrollRecord row;
   final AppState state;
 
+  /// A tapped notification is about them: starts open and glows.
+  final bool focused;
+  final VoidCallback? onFocusShown;
+
   const _StudentCard({
     super.key,
     required this.row,
     required this.state,
+    this.focused = false,
+    this.onFocusShown,
   });
 
   @override
@@ -886,7 +910,7 @@ class _StudentCard extends StatefulWidget {
 class _StudentCardState extends State<_StudentCard> {
   /// Cards start closed (name, status and the requirement strip); a tap
   /// opens the checklist. Open, they crowded the page.
-  bool _open = false;
+  late bool _open = widget.focused;
   bool _saving = false;
 
   PayrollRecord get row => widget.row;
@@ -988,8 +1012,37 @@ class _StudentCardState extends State<_StudentCard> {
       ),
     );
 
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: FocusHighlight(
+        active: widget.focused,
+        onDone: widget.onFocusShown,
+        radius: 18,
+        child: _card(
+          requirements: requirements,
+          checked: checked,
+          statusText: statusText,
+          statusColor: statusColor,
+          hiring: hiring,
+          monthly: monthly,
+          narrow: narrow,
+          statusPill: statusPill,
+        ),
+      ),
+    );
+  }
+
+  Widget _card({
+    required List<PayrollRequirement> requirements,
+    required int checked,
+    required String statusText,
+    required Color statusColor,
+    required List<PayrollRequirement> hiring,
+    required List<PayrollRequirement> monthly,
+    required bool narrow,
+    required Widget statusPill,
+  }) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -1572,6 +1625,23 @@ class _RequirementTileState extends State<_RequirementTile> {
                       ? () => _open(file)
                       : null,
                 ),
+            ],
+          ),
+        ] else if (r.isChecked) ...[
+          // Checked from a paper copy: say there's no file in SAIS.
+          const SizedBox(height: 6),
+          const Row(
+            children: [
+              Icon(
+                Icons.insert_drive_file_outlined,
+                size: 14,
+                color: AppTheme.slate400,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'No file attached',
+                style: TextStyle(fontSize: 12, color: AppTheme.slate500),
+              ),
             ],
           ),
         ],

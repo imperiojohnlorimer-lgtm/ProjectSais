@@ -207,10 +207,15 @@ class ApplicationFormData {
   /// sibling rows, organizations) are left optional so applicants without a
   /// parent or with no organizations are not blocked, but any value entered
   /// must follow its numeric or phone format.
-  List<String> problems() {
-    final issues = <String>[];
-    void req(String value, String label) {
-      if (value.trim().isEmpty) issues.add('Enter $label.');
+  List<String> problems() => fieldProblems().values.toList();
+
+  /// [problems] by the field each is about (its name in [toJson]; a
+  /// sibling's age is `siblings.<index>.age`), in the form's order, so the
+  /// form can mark each field.
+  Map<String, String> fieldProblems() {
+    final issues = <String, String>{};
+    void req(String field, String value, String label) {
+      if (value.trim().isEmpty) issues[field] = 'Enter $label.';
     }
 
     int? parseIntInRange(String raw, int min, int max) {
@@ -221,106 +226,119 @@ class ApplicationFormData {
       return n;
     }
 
-    req(surname, 'your surname');
-    req(firstName, 'your first name');
-    req(programAndYear, 'your program of study and year');
+    req('surname', surname, 'your surname');
+    req('firstName', firstName, 'your first name');
+    req('programAndYear', programAndYear, 'your program of study and year');
     if (remainingUnits.trim().isEmpty) {
-      issues.add('Enter your remaining units including this term.');
+      issues['remainingUnits'] =
+          'Enter your remaining units including this term.';
     } else if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(remainingUnits.trim()) ||
         (double.tryParse(remainingUnits.trim()) ?? 0) <= 0 ||
         (double.tryParse(remainingUnits.trim()) ?? 1000) > 999) {
-      issues.add('Enter a valid number for remaining units.');
+      issues['remainingUnits'] = 'Enter a valid number for remaining units.';
     }
     if (remainingTerms.trim().isEmpty) {
-      issues.add('Enter your remaining terms to graduate.');
+      issues['remainingTerms'] = 'Enter your remaining terms to graduate.';
     } else if (parseIntInRange(remainingTerms, 1, 99) == null) {
-      issues.add('Enter a valid number for remaining terms to graduate.');
+      issues['remainingTerms'] =
+          'Enter a valid number for remaining terms to graduate.';
     }
-    req(dateOfBirth, 'your date of birth');
+    req('dateOfBirth', dateOfBirth, 'your date of birth');
     if (age.trim().isEmpty) {
-      issues.add('Enter your age.');
+      issues['age'] = 'Enter your age.';
     } else if (parseIntInRange(age, 10, 99) == null) {
-      issues.add('Enter a valid age.');
+      issues['age'] = 'Enter a valid age.';
     }
-    req(placeOfBirth, 'your place of birth');
-    req(citizenship, 'your citizenship');
-    req(gender, 'your gender');
-    req(civilStatus, 'your civil status');
-    req(religion, 'your religion');
-    req(residingAt, 'where you are residing');
+    req('placeOfBirth', placeOfBirth, 'your place of birth');
+    req('citizenship', citizenship, 'your citizenship');
+    req('gender', gender, 'your gender');
+    req('civilStatus', civilStatus, 'your civil status');
+    req('religion', religion, 'your religion');
+    req('residingAt', residingAt, 'where you are residing');
     if (residingAt == 'With Guardian') {
-      req(guardianName, 'your guardian\'s name');
+      req('guardianName', guardianName, 'your guardian\'s name');
     }
-    req(emergencyContactName, 'an emergency contact person');
+    req(
+      'emergencyContactName',
+      emergencyContactName,
+      'an emergency contact person',
+    );
     if (emergencyContactNumber.trim().isEmpty) {
-      issues.add('Enter an emergency contact number.');
+      issues['emergencyContactNumber'] = 'Enter an emergency contact number.';
     } else if (!isValidPhoneNumber(emergencyContactNumber)) {
-      issues.add(
-        'Enter a valid emergency contact number (09XX XXX XXXX).',
-      );
+      issues['emergencyContactNumber'] =
+          'Enter a valid emergency contact number (09XX XXX XXXX).';
     }
-    req(permanentAddress, 'your permanent address');
+    req('permanentAddress', permanentAddress, 'your permanent address');
     if (contactNumber.trim().isEmpty) {
-      issues.add('Enter your contact number.');
+      issues['contactNumber'] = 'Enter your contact number.';
     } else if (!isValidPhoneNumber(contactNumber)) {
-      issues.add('Enter a valid contact number (09XX XXX XXXX).');
+      issues['contactNumber'] = 'Enter a valid contact number (09XX XXX XXXX).';
     }
     final gwaText = gwa.trim();
     if (gwaText.isEmpty) {
-      issues.add('Enter your GWA for the last semester attended.');
+      issues['gwa'] = 'Enter your GWA for the last semester attended.';
     } else {
       final gwaVal = double.tryParse(gwaText);
       if (gwaVal == null || gwaVal < 1.0 || gwaVal > 5.0) {
-        issues.add('Enter a valid GWA between 1.00 and 5.00.');
+        issues['gwa'] = 'Enter a valid GWA between 1.00 and 5.00.';
       }
     }
 
     if (fatherAge.trim().isNotEmpty &&
         parseIntInRange(fatherAge, 1, 120) == null) {
-      issues.add("Enter a valid number for father's age.");
+      issues['fatherAge'] = "Enter a valid number for father's age.";
     }
     if (fatherNetAnnualIncome.trim().isNotEmpty) {
       final v = double.tryParse(fatherNetAnnualIncome.trim());
       if (v == null || v < 0) {
-        issues.add("Enter a valid number for father's net annual income.");
+        issues['fatherNetAnnualIncome'] =
+            "Enter a valid number for father's net annual income.";
       }
     }
     if (motherAge.trim().isNotEmpty &&
         parseIntInRange(motherAge, 1, 120) == null) {
-      issues.add("Enter a valid number for mother's age.");
+      issues['motherAge'] = "Enter a valid number for mother's age.";
     }
     if (motherNetAnnualIncome.trim().isNotEmpty) {
       final v = double.tryParse(motherNetAnnualIncome.trim());
       if (v == null || v < 0) {
-        issues.add("Enter a valid number for mother's net annual income.");
+        issues['motherNetAnnualIncome'] =
+            "Enter a valid number for mother's net annual income.";
       }
     }
     if (familyContactNumbers.trim().isNotEmpty &&
         !isValidPhoneNumber(familyContactNumbers)) {
-      issues.add('Enter a valid family contact number (09XX XXX XXXX).');
+      issues['familyContactNumbers'] =
+          'Enter a valid family contact number (09XX XXX XXXX).';
     }
     for (var i = 0; i < siblings.length; i++) {
       final sib = siblings[i];
       if (!sib.isEmpty &&
           sib.age.trim().isNotEmpty &&
           parseIntInRange(sib.age, 1, 120) == null) {
-        issues.add('Enter a valid age for sibling ${i + 1}.');
+        issues['siblings.$i.age'] = 'Enter a valid age for sibling ${i + 1}.';
       }
     }
     if (totalSiblings.trim().isNotEmpty &&
         parseIntInRange(totalSiblings, 0, 99) == null) {
-      issues.add('Enter a valid number for total siblings.');
+      issues['totalSiblings'] = 'Enter a valid number for total siblings.';
     }
     if (workingSiblings.trim().isNotEmpty &&
         parseIntInRange(workingSiblings, 0, 99) == null) {
-      issues.add('Enter a valid number for working siblings.');
+      issues['workingSiblings'] = 'Enter a valid number for working siblings.';
     }
     if (studyingSiblings.trim().isNotEmpty &&
         parseIntInRange(studyingSiblings, 0, 99) == null) {
-      issues.add('Enter a valid number for studying siblings.');
+      issues['studyingSiblings'] =
+          'Enter a valid number for studying siblings.';
     }
 
-    req(reasonsForAvailing, 'your reason(s) for availing Student Assistantship');
+    req(
+      'reasonsForAvailing',
+      reasonsForAvailing,
+      'your reason(s) for availing Student Assistantship',
+    );
     return issues;
   }
 

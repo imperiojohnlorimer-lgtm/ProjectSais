@@ -35,6 +35,7 @@ Future<ApplicationFormDraft?> showApplicationFormDialog(
   ApplicationFormData? initialData,
   Uint8List? initialPhotoBytes,
   String? initialPhotoExt,
+  bool markProblems = false,
 }) => showDialog<ApplicationFormDraft>(
   context: context,
   barrierDismissible: false,
@@ -48,6 +49,7 @@ Future<ApplicationFormDraft?> showApplicationFormDialog(
     initialData: initialData,
     initialPhotoBytes: initialPhotoBytes,
     initialPhotoExt: initialPhotoExt,
+    markProblems: markProblems,
   ),
 );
 
@@ -66,6 +68,10 @@ class ApplicationFormDialog extends StatefulWidget {
   final Uint8List? initialPhotoBytes;
   final String? initialPhotoExt;
 
+  /// Whether what's still missing is marked in red as soon as it opens
+  /// (the Apply form's send stopped on it), not only after a Save.
+  final bool markProblems;
+
   const ApplicationFormDialog({
     super.key,
     required this.user,
@@ -77,6 +83,7 @@ class ApplicationFormDialog extends StatefulWidget {
     this.initialData,
     this.initialPhotoBytes,
     this.initialPhotoExt,
+    this.markProblems = false,
   });
 
   @override
@@ -187,6 +194,101 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
   Uint8List? _photoBytes;
   String? _photoExt;
   String? _error;
+
+  /// After a Save that stopped: each field's problem, shown under it in red
+  /// until that field is changed. Keyed as
+  /// [ApplicationFormData.fieldProblems] names the fields.
+  final _fieldErrors = <String, String>{};
+  final _fieldKeys = <String, GlobalKey>{};
+
+  GlobalKey _keyOf(String field) =>
+      _fieldKeys.putIfAbsent(field, GlobalKey.new);
+
+  /// The form field each box fills, by [ApplicationFormData.fieldProblems]'s
+  /// names.
+  late final Map<TextEditingController, String> _controllerFields = {
+    _surnameCtrl: 'surname',
+    _firstNameCtrl: 'firstName',
+    _programYearCtrl: 'programAndYear',
+    _remainingUnitsCtrl: 'remainingUnits',
+    _remainingTermsCtrl: 'remainingTerms',
+    _dobCtrl: 'dateOfBirth',
+    _ageCtrl: 'age',
+    _birthPlaceCtrl: 'placeOfBirth',
+    _citizenshipCtrl: 'citizenship',
+    _religionCtrl: 'religion',
+    _guardianCtrl: 'guardianName',
+    _emergencyNameCtrl: 'emergencyContactName',
+    _emergencyPhoneCtrl: 'emergencyContactNumber',
+    _permanentAddressCtrl: 'permanentAddress',
+    _contactNumberCtrl: 'contactNumber',
+    _gwaCtrl: 'gwa',
+    _fatherAgeCtrl: 'fatherAge',
+    _fatherIncomeCtrl: 'fatherNetAnnualIncome',
+    _motherAgeCtrl: 'motherAge',
+    _motherIncomeCtrl: 'motherNetAnnualIncome',
+    _familyContactCtrl: 'familyContactNumbers',
+    _totalSiblingsCtrl: 'totalSiblings',
+    _workingSiblingsCtrl: 'workingSiblings',
+    _studyingSiblingsCtrl: 'studyingSiblings',
+    _reasonsCtrl: 'reasonsForAvailing',
+  };
+
+  /// The field [c] fills. A sibling's age is numbered among the rows filled
+  /// in, as the form saves them.
+  String? _fieldOf(TextEditingController c) {
+    final named = _controllerFields[c];
+    if (named != null) return named;
+    var index = 0;
+    for (final s in _siblings) {
+      final filled = !s.toEntry().isEmpty;
+      if (s.age == c) return filled ? 'siblings.$index.age' : null;
+      if (filled) index++;
+    }
+    return null;
+  }
+
+  /// The key a field's box is found by, to scroll to it. Sibling ages have
+  /// none: their names shift as rows are filled in.
+  Key? _scrollKeyOf(String? field) =>
+      field == null || field.startsWith('siblings.') ? null : _keyOf(field);
+
+  /// The footer while fields are marked: how many are left.
+  String? get _markedFieldsNote => _fieldErrors.isEmpty
+      ? null
+      : _fieldErrors.length == 1
+      ? 'Check the field marked in red.'
+      : 'Check the ${_fieldErrors.length} fields marked in red.';
+
+  /// [field] was changed: its mark goes, and the footer counts the rest.
+  void _clearFieldError(String? field) {
+    if (field != null && _fieldErrors.containsKey(field)) {
+      setState(() {
+        _fieldErrors.remove(field);
+        _error = _markedFieldsNote;
+      });
+    } else if (_fieldErrors.isEmpty && _error != null) {
+      setState(() => _error = null);
+    }
+  }
+
+  /// Brings the first field marked in red into view.
+  void _scrollToFirstError() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final field in _fieldErrors.keys) {
+        final target = _fieldKeys[field]?.currentContext;
+        if (target == null) continue;
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.2,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -318,6 +420,11 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
         _photoBytes = avatar.bytes;
         _photoExt = avatar.ext;
       }
+    }
+    if (widget.markProblems) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _markProblems(_buildFormData());
+      });
     }
   }
 
@@ -475,7 +582,10 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
       _dobCtrl.text =
           '${months[picked.month - 1]} ${picked.day}, ${picked.year}';
       _ageCtrl.text = '$age';
-      _error = null;
+      _fieldErrors
+        ..remove('dateOfBirth')
+        ..remove('age');
+      _error = _markedFieldsNote;
     });
   }
 
@@ -501,7 +611,7 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
       setState(() {
         _photoBytes = bytes;
         _photoExt = (file.extension ?? 'jpeg').toLowerCase();
-        _error = null;
+        _error = _markedFieldsNote;
       });
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not pick photo: $e');
@@ -534,17 +644,29 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
     }
   }
 
+  /// Marks every field with a problem in red and scrolls to the first.
+  /// Returns whether there were any.
+  bool _markProblems(ApplicationFormData data) {
+    // Linked to the class schedule: the Apply form checks those units.
+    final problems = {
+      for (final e in data.fieldProblems().entries)
+        if (!widget.unitsFromSchedule || e.key != 'remainingUnits')
+          e.key: e.value,
+    };
+    if (problems.isEmpty) return false;
+    setState(() {
+      _fieldErrors
+        ..clear()
+        ..addAll(problems);
+      _error = _markedFieldsNote;
+    });
+    _scrollToFirstError();
+    return true;
+  }
+
   void _save() {
     final data = _buildFormData();
-    // Linked to the class schedule: the Apply form checks those units.
-    final problems = [
-      for (final p in data.problems())
-        if (!widget.unitsFromSchedule || !p.contains('remaining units')) p,
-    ];
-    if (problems.isNotEmpty) {
-      setState(() => _error = problems.first);
-      return;
-    }
+    if (_markProblems(data)) return;
     Navigator.of(context).pop(
       ApplicationFormDraft(
         data: data,
@@ -682,12 +804,14 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                     _responsivePair(
                       narrow,
                       TextField(
+                        key: _keyOf('dateOfBirth'),
                         controller: _dobCtrl,
                         readOnly: true,
                         onTap: _pickDob,
                         decoration: _decoration(
                           'Date of Birth *',
                           hint: 'Tap to pick date',
+                          errorText: _fieldErrors['dateOfBirth'],
                           suffixIcon: IconButton(
                             tooltip: 'Pick date of birth',
                             onPressed: _pickDob,
@@ -724,11 +848,12 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                       ),
                       _dropdown(
                         'Gender *',
+                        field: 'gender',
                         _gender,
                         _genderOptions,
                         (v) => setState(() {
                           _gender = v ?? '';
-                          _error = null;
+                          _error = _markedFieldsNote;
                         }),
                       ),
                     ),
@@ -737,11 +862,12 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                       narrow,
                       _dropdown(
                         'Civil Status *',
+                        field: 'civilStatus',
                         _civilStatus,
                         _civilStatusOptions,
                         (v) => setState(() {
                           _civilStatus = v ?? '';
-                          _error = null;
+                          _error = _markedFieldsNote;
                         }),
                       ),
                       _field(
@@ -761,6 +887,7 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                     ),
                     const SizedBox(height: 6),
                     Wrap(
+                      key: _keyOf('residingAt'),
                       spacing: 8,
                       runSpacing: 8,
                       children: [
@@ -781,11 +908,26 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                             showCheckmark: false,
                             onSelected: (_) => setState(() {
                               _residingAt = option;
-                              _error = null;
+                              // A guardian's name is asked again, freshly.
+                              _fieldErrors
+                                ..remove('residingAt')
+                                ..remove('guardianName');
+                              _error = _markedFieldsNote;
                             }),
                           ),
                       ],
                     ),
+                    if (_fieldErrors['residingAt'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, left: 4),
+                        child: Text(
+                          _fieldErrors['residingAt']!,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.red500,
+                          ),
+                        ),
+                      ),
                     if (_residingAt == 'With Guardian') ...[
                       const SizedBox(height: 12),
                       _field(
@@ -1003,14 +1145,15 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                     _sectionTitle('3. REASONS & ORGANIZATIONS'),
                     const SizedBox(height: 12),
                     TextField(
+                      key: _keyOf('reasonsForAvailing'),
                       controller: _reasonsCtrl,
                       minLines: 3,
                       maxLines: 6,
-                      onChanged: (_) {
-                        if (_error != null) setState(() => _error = null);
-                      },
+                      onChanged: (_) =>
+                          _clearFieldError('reasonsForAvailing'),
                       decoration: _decoration(
                         'Reason/s for Availing Student Assistantship *',
+                        errorText: _fieldErrors['reasonsForAvailing'],
                         hint:
                             'Explain briefly why you are applying to be a Student Assistant.',
                       ),
@@ -1456,29 +1599,34 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
     String? helperText,
     TextInputType? keyboardType,
     List<TextInputFormatter>? inputFormatters,
-  }) => TextField(
-    controller: controller,
-    readOnly: readOnly,
-    keyboardType: keyboardType,
-    inputFormatters: inputFormatters,
-    onChanged: (_) {
-      if (_error != null) setState(() => _error = null);
-    },
-    style: const TextStyle(fontSize: 13, color: AppTheme.slate800),
-    decoration: _decoration(
-      label,
-      hint: hint,
-      helperText: helperText,
+  }) {
+    final field = _fieldOf(controller);
+    return TextField(
+      key: _scrollKeyOf(field),
+      controller: controller,
       readOnly: readOnly,
-    ),
-  );
+      keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
+      onChanged: (_) => _clearFieldError(field),
+      style: const TextStyle(fontSize: 13, color: AppTheme.slate800),
+      decoration: _decoration(
+        label,
+        hint: hint,
+        helperText: helperText,
+        readOnly: readOnly,
+        errorText: field == null ? null : _fieldErrors[field],
+      ),
+    );
+  }
 
   Widget _dropdown(
     String label,
     String value,
     List<String> options,
-    ValueChanged<String?> onChanged,
-  ) => DropdownButtonFormField<String>(
+    ValueChanged<String?> onChanged, {
+    String? field,
+  }) => DropdownButtonFormField<String>(
+    key: _scrollKeyOf(field),
     initialValue: options.contains(value) ? value : null,
     isExpanded: true,
     items: [
@@ -1488,13 +1636,19 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
           child: Text(opt, overflow: TextOverflow.ellipsis),
         ),
     ],
-    onChanged: onChanged,
+    onChanged: (v) {
+      _clearFieldError(field);
+      onChanged(v);
+    },
     style: const TextStyle(
       fontFamily: 'Inter',
       fontSize: 13,
       color: AppTheme.slate800,
     ),
-    decoration: _decoration(label),
+    decoration: _decoration(
+      label,
+      errorText: field == null ? null : _fieldErrors[field],
+    ),
   );
 
   InputDecoration _decoration(
@@ -1503,11 +1657,14 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
     String? helperText,
     bool readOnly = false,
     Widget? suffixIcon,
+    String? errorText,
   }) => InputDecoration(
     labelText: label,
     hintText: hint,
     helperText: helperText,
     helperMaxLines: 2,
+    errorText: errorText,
+    errorMaxLines: 2,
     suffixIcon: suffixIcon,
     isDense: true,
     filled: true,
@@ -1526,6 +1683,14 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
       borderSide: const BorderSide(color: AppTheme.maroon, width: 1.5),
+    ),
+    errorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: AppTheme.red500),
+    ),
+    focusedErrorBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: AppTheme.red500, width: 1.5),
     ),
   );
 }

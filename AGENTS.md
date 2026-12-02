@@ -214,6 +214,18 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
   `createdAt` = server time. Mention notifications
   (`mention_<announcementId>_<uid>`) open the announcement
   (`AppState.announcementMentionedIn`).
+- A notification opens the item it is about, not only its page:
+  `AppNotification.refId` (optional) names it (payroll notices: the
+  student's account id; head_forward: the forward; application: the
+  application; schedule: the request; task: the task; report: the report).
+  Both notification screens call `AppState.openNotification`, which sets
+  `focusTarget` (dropped by `setTab` to another page and at sign-out). The
+  page reads `focusFor('<tab>')` in `initState`, clears it after a frame,
+  opens or filters so the item shows, and wraps it in `FocusHighlight`
+  (scrolls to it, a maroon glow that fades; painted, so the card keeps its
+  state). Done on Payroll Requirements, Sent to Head, Applications, Schedule
+  Requests, Tasks, Reports and the Supervisor's DTR list. A new notification
+  type with something to open should set `refId` the same way.
 - "Today" and the week for hours are Philippine time (`philippineToday`,
   `philippineClock`), never the machine's: tests must not use
   `DateTime.now()` for a date the app stamps (CI runs in UTC).
@@ -240,13 +252,21 @@ marks every copy seen (Undo unmarks). Return only where someone can fix
 it: DTR -> supervisor + student; application requirements -> the student,
 who sends a corrected copy from My Pay (`payrollCorrections`, rules: only
 while returned; newest copy is the requirement ref, so "New copy to
-check"); the Endorsement Letter and Contract have no Return (the Head
+check"). The student previews a picked file before sending it, and may
+take the newest copy back while the Head hasn't decided
+(`canWithdrawPayrollCorrection`/`withdrawPayrollCorrection`: deletes the
+correction, rules allow the owner only while returned; the stored file
+stays). The Endorsement Letter and Contract have no Return (the Head
 remakes them). Reminders follow the same split. The Admin can undo an approval (`undoPayrollApproval`: deletes
 records still Approved, nobody told) and a release made **today**
 (`undoPayrollRelease`: back to Approved, student told). A Student
 Assistant reads only their own
 `payrollChecks` document and own `payrollRecords` (live listeners in
-`_startLiveData`); `AppState.myPay` feeds the dashboard's My Pay card.
+`_startLiveData`); `AppState.myPay` feeds the My Pay card
+(`lib/widgets/my_pay_card.dart`), shown on the dashboard (with "Open My
+Pay") and on the My Pay page (`MyPayScreen`, `/my-pay`, Student Assistant
+only), which adds "Your files": the hiring application's files and the
+corrected copies sent, each with View.
 The same dashboard's My Office card shows the office(s) the Student
 Assistant is placed in (`currentUserOffices`) and the supervisors' names, or
 that they are not placed yet; it stays hidden until the offices have loaded.
@@ -543,6 +563,11 @@ differ only in case.
   a header toolbar needs a bounded width (`maxWidth`). When a `ButtonStyle` sets `textStyle`, include
   `fontFamily: 'Inter'` (it replaces the theme's). Don't change a chart type
   the user chose without asking.
+- **Forms:** when a save or send stops on something missing, mark every
+  field or part still missing in red with what's wrong (live, so it clears
+  as it's fixed) and scroll to the first, besides any notice: the Apply
+  form (`_ApplyPart`, `_problemIn`, `_part`) and the Application Form
+  dialog (`ApplicationFormData.fieldProblems`, `errorText`, `markProblems`).
 - **Waiting buttons:** a button whose action waits (a save, an upload, a
   document being built) shows it: use `AsyncButton` (spinner in the icon
   slot, a `busyLabel`, taps ignored meanwhile; `confirm:` for "are you

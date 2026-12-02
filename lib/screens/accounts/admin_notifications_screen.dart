@@ -233,7 +233,9 @@ class AdminNotificationsScreen extends StatelessWidget {
                       } else if (archiveYear != null) {
                         state.openAcademicYear(archiveYear);
                       } else if (tab != null) {
-                        state.setTab(tab);
+                        // The page, and the item it's about when the
+                        // notification names one.
+                        state.openNotification(n);
                       }
                     },
                   );

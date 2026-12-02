@@ -76,17 +76,23 @@ extension AppStatePayrollRequirements on AppState {
     };
   }
 
-  void _notifyPayroll(String userId, String title, String message) =>
-      _addNotification(
-        AppNotification(
-          id: '',
-          userId: userId,
-          title: title,
-          message: message,
-          type: 'payroll_requirement',
-          createdAt: _formattedToday(),
-        ),
-      );
+  /// [studentId]: whose payroll it's about, so tapping it opens them.
+  void _notifyPayroll(
+    String userId,
+    String title,
+    String message, {
+    String? studentId,
+  }) => _addNotification(
+    AppNotification(
+      id: '',
+      userId: userId,
+      title: title,
+      message: message,
+      type: 'payroll_requirement',
+      refId: studentId,
+      createdAt: _formattedToday(),
+    ),
+  );
 
   /// Head: [requirement] of [row]'s student is in order.
   Future<void> checkPayrollRequirement(
@@ -111,6 +117,7 @@ extension AppStatePayrollRequirements on AppState {
           'DTR Checked',
           'The Head checked ${row.studentName}\'s ${requirement.label} for '
               'payroll.',
+          studentId: row.studentId,
         );
       }
     }
@@ -265,6 +272,7 @@ extension AppStatePayrollRequirements on AppState {
         'The Head returned your ${requirement.label} for the '
             '${row.periodLabel} payroll: "$reason". Upload a corrected copy '
             'from My Pay on your dashboard.',
+        studentId: row.studentId,
       );
       _notify();
       return;
@@ -284,6 +292,7 @@ extension AppStatePayrollRequirements on AppState {
       'The Head returned your ${requirement.label} for the '
           '${row.periodLabel} payroll: "$reason". '
           'Please check it with your supervisor.',
+      studentId: row.studentId,
     );
     for (final supervisorId in supervisors) {
       _notifyPayroll(
@@ -291,6 +300,7 @@ extension AppStatePayrollRequirements on AppState {
         'Payroll Requirement Returned',
         'The Head returned ${row.studentName}\'s ${requirement.label}: '
             '"$reason". Please correct it and send it to the Head again.',
+        studentId: row.studentId,
       );
     }
     _notify();
@@ -342,8 +352,54 @@ extension AppStatePayrollRequirements on AppState {
         'Corrected Copy Sent',
         '${user.name} sent a corrected copy of their application '
             'requirements.',
+        studentId: user.id,
       );
     }
+    _notify();
+    return null;
+  }
+
+  /// The signed-in Student Assistant's corrected copies, newest first.
+  List<PayrollCorrection> get myPayrollCorrections {
+    final me = currentUser?.id;
+    return [
+      for (final c in payrollCorrections)
+        if (c.studentId == me) c,
+    ]..sort((a, b) => b.sentMs.compareTo(a.sentMs));
+  }
+
+  /// Whether [copy] can still be taken back: the student's newest one, sent
+  /// after the Head returned the requirement, and not decided on yet.
+  bool canWithdrawPayrollCorrection(PayrollCorrection copy) {
+    final mine = myPayrollCorrections;
+    if (mine.isEmpty || mine.first.id != copy.id) return false;
+    final mark = payrollChecks
+        .where((c) => c.studentId == currentUser?.id)
+        .firstOrNull
+        ?.items[PayrollRequirement.requirementsKey];
+    return mark != null && mark.isReturned && mark.fileRef != copy.id;
+  }
+
+  /// Student Assistant: takes back [copy] (a wrong file): the Head sees the
+  /// requirement as returned again, and they may send another. Returns why
+  /// it couldn't, or null when done.
+  Future<String?> withdrawPayrollCorrection(PayrollCorrection copy) async {
+    if (!canWithdrawPayrollCorrection(copy)) {
+      return 'This copy can no longer be taken back.';
+    }
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.deletePayrollCorrection(copy.id);
+    } catch (error) {
+      debugPrint('Could not take back the corrected copy: $error');
+      return error.toString().contains('permission-denied')
+          ? 'The Head has already decided on it.'
+          : 'Could not take it back. Check your connection and try again.';
+    }
+    payrollCorrections = [
+      for (final c in payrollCorrections)
+        if (c.id != copy.id) c,
+    ];
     _notify();
     return null;
   }
@@ -374,6 +430,7 @@ extension AppStatePayrollRequirements on AppState {
       'Left Out of Payroll',
       'The Head left you out of the ${row.periodLabel} payroll: '
           '"${exclusion.reason}".',
+      studentId: row.studentId,
     );
     _notify();
     _tellAdminsIfPayrollReady(row.periodLabel);
@@ -397,6 +454,7 @@ extension AppStatePayrollRequirements on AppState {
       row.studentId,
       'Back in the Payroll',
       'The Head put you back in the ${row.periodLabel} payroll.',
+      studentId: row.studentId,
     );
     _notify();
     _tellAdminsIfPayrollReady(row.periodLabel);
@@ -430,6 +488,7 @@ extension AppStatePayrollRequirements on AppState {
         row.studentId,
         'Payroll Requirements Needed',
         'Still needed for the ${row.periodLabel} payroll: $list.',
+        studentId: row.studentId,
       );
       if (dtrs.isNotEmpty) {
         final dtrList = dtrs.map((r) => r.label).join(', ');
@@ -439,6 +498,7 @@ extension AppStatePayrollRequirements on AppState {
             'Payroll Requirements Needed',
             'Still needed from ${row.studentName} for the '
                 '${row.periodLabel} payroll: $dtrList.',
+            studentId: row.studentId,
           );
         }
       }

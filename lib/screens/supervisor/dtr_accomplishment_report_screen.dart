@@ -10,6 +10,7 @@ import '../../models/recurring_schedule.dart';
 import '../../models/schedule_event.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/focus_highlight.dart';
 import '../../widgets/shared_widgets.dart';
 import '../../services/dtr_accomplishment_report_document_service.dart';
 import '../../services/recurring_schedule_repository.dart';
@@ -35,6 +36,29 @@ class _DtrAccomplishmentReportScreenState
   String _search = '';
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   Student? _reportStudent;
+
+  /// The Student Assistant (account id) a tapped notification is about,
+  /// such as a returned DTR: their card glows. The month to send again is
+  /// in the notification, so the builder isn't opened for them.
+  String? _focusId;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    _focusId = state.focusFor('dtr_accomplishment_report');
+    if (_focusId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.clearFocus());
+    }
+  }
+
+  /// The highlight has run: a card shown again later doesn't glow again.
+  void _focusShown() {
+    if (mounted) setState(() => _focusId = null);
+  }
+
+  bool _isFocused(Student s) =>
+      _focusId != null && (s.userId == _focusId || s.id == _focusId);
 
   static const _months = [
     'January',
@@ -159,7 +183,15 @@ class _DtrAccomplishmentReportScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         for (final student in students)
-                          _studentCard(context, state, student),
+                          FocusHighlight(
+                            key: ValueKey(student.id),
+                            active: _isFocused(student),
+                            onDone: _focusShown,
+                            radius: 18,
+                            // The card's own space below it.
+                            inset: const EdgeInsets.only(bottom: 14),
+                            child: _studentCard(context, state, student),
+                          ),
                       ],
                     ),
             ),

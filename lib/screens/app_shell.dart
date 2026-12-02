@@ -43,6 +43,7 @@ import '../widgets/offline_banner.dart';
 import '../tour/tour_host.dart';
 import '../tour/tour_steps.dart';
 import '../tour/tour_targets.dart';
+import './pay/my_pay_screen.dart';
 import './supervisor/sv_announcements_screen.dart';
 import './supervisor/performance_evaluation_screen.dart';
 import './supervisor/dtr_accomplishment_report_screen.dart';
@@ -298,6 +299,13 @@ class _AppShellState extends State<AppShell> {
       roles: ['Head', 'Supervisor', 'Student Assistant'],
     ),
     (
+      id: 'my_pay',
+      label: 'My Pay',
+      icon: Icons.payments_outlined,
+      activeIcon: Icons.payments,
+      roles: ['Student Assistant'],
+    ),
+    (
       id: 'reports',
       label: 'Reports',
       icon: Icons.description_outlined,
@@ -458,6 +466,8 @@ class _AppShellState extends State<AppShell> {
         return context.read<AppState>().role == 'Head'
             ? const HeadAttendanceScreen()
             : const AttendanceScreen();
+      case 'my_pay':
+        return const MyPayScreen();
       case 'reports':
         return const ReportsScreen();
       case 'performance_evaluation':
@@ -524,6 +534,8 @@ class _AppShellState extends State<AppShell> {
         return 'Tasks';
       case 'attendance':
         return 'Attendance';
+      case 'my_pay':
+        return 'My Pay';
       case 'reports':
         return 'Reports';
       case 'performance_evaluation':
