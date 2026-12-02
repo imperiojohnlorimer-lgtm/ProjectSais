@@ -187,7 +187,7 @@ void main() {
       // Nothing else yet.
       expect(find.text('Hours worked'), findsNothing);
       expect(find.text('Payable hours'), findsNothing);
-      expect(find.text('Gross pay'), findsNothing);
+      expect(find.text('Net pay'), findsNothing);
       expect(find.text('DTR verified'), findsNothing);
       expect(find.text('Requirements checked'), findsNothing);
       expect(find.text('Sep'), findsNothing);
@@ -201,7 +201,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Hours worked'), findsOneWidget);
       expect(find.text('Payable hours'), findsOneWidget);
-      expect(find.text('Gross pay'), findsOneWidget);
+      expect(find.text('Net pay'), findsOneWidget);
       expect(find.text('DTR verified'), findsOneWidget);
       expect(find.text('Requirements checked'), findsOneWidget);
       // Her month cells too (Sep has her hours).

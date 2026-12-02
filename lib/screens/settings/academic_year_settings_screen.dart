@@ -391,7 +391,7 @@ class _AcademicYearSettingsScreenState
             ),
             const SizedBox(height: 4),
             const Text(
-              'Configure system-wide academic boundaries, term milestones, and student assistant session schedules.',
+              'Configure system-wide academic boundaries and student assistant session schedules.',
               style: TextStyle(fontSize: 12, color: AppTheme.slate500),
             ),
           ],
@@ -649,21 +649,6 @@ class _AcademicYearSettingsScreenState
   );
   Widget _sidePanel() => Column(
     children: [
-      _panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _heading(
-              Icons.event_note_outlined,
-              'AY Key Milestones',
-              'Your active term timeline',
-            ),
-            const SizedBox(height: 16),
-            ..._firebaseMilestones(),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
       _archiveHistory(),
       const SizedBox(height: 14),
       Container(
@@ -740,116 +725,6 @@ class _AcademicYearSettingsScreenState
     );
   }
 
-  List<Widget> _firebaseMilestones() {
-    if (_milestones.isEmpty) {
-      return [
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'No milestones added yet.',
-                style: TextStyle(fontSize: 12, color: AppTheme.slate500),
-              ),
-            ),
-            _addMilestoneButton(),
-          ],
-        ),
-      ];
-    }
-    return [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [_addMilestoneButton()],
-      ),
-      ..._milestones.asMap().entries.map(
-        (entry) => _milestone(entry.key, entry.value),
-      ),
-    ];
-  }
-
-  Widget _addMilestoneButton() => OutlinedButton.icon(
-    onPressed: _openMilestoneEditor,
-    icon: const Icon(Icons.add, size: 16),
-    label: const Text('Add milestone'),
-    style: OutlinedButton.styleFrom(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-    ),
-  );
-
-  Future<void> _openMilestoneEditor([int? index]) async {
-    final existing = index == null ? null : _milestones[index];
-    final titleController = TextEditingController(text: existing?.title ?? '');
-    DateTime selectedDate = existing?.date ?? _startDate;
-    final result = await showDialog<_MilestoneDraft>(
-      context: context,
-      // The controller goes when the dialog has finished closing.
-      builder: (dialogContext) => DisposeWhenGone(
-        notifiers: [titleController],
-        child: StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: Text(index == null ? 'Add milestone' : 'Edit milestone'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleController,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Milestone title',
-                    hintText: 'e.g. Application deadline',
-                  ),
-                ),
-                const SizedBox(height: 14),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.event_outlined),
-                  title: const Text('Date'),
-                  subtitle: Text(_dateLabel(selectedDate)),
-                  onTap: () async {
-                    final date = await showDatePicker(
-                      context: dialogContext,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime(2100),
-                    );
-                    if (date != null) setDialogState(() => selectedDate = date);
-                  },
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final title = titleController.text.trim();
-                  if (title.isNotEmpty) {
-                    Navigator.pop(
-                      dialogContext,
-                      _MilestoneDraft(title: title, date: selectedDate),
-                    );
-                  }
-                },
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (result == null || !mounted) return;
-    setState(() {
-      if (index == null) {
-        _milestones.add(result);
-      } else {
-        _milestones[index] = result;
-      }
-    });
-  }
-
   Widget _panel(Widget child) => Container(
     padding: const EdgeInsets.all(20),
     decoration: BoxDecoration(
@@ -917,40 +792,6 @@ class _AcademicYearSettingsScreenState
     value: value,
     activeThumbColor: AppTheme.maroon,
     onChanged: onChanged,
-  );
-  Widget _milestone(int index, _MilestoneDraft milestone) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: CircleAvatar(
-      radius: 13,
-      backgroundColor: AppTheme.maroon50,
-      child: Text(
-        '${index + 1}',
-        style: const TextStyle(
-          fontSize: 10,
-          color: AppTheme.maroon,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    ),
-    title: Text(
-      milestone.title,
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-    ),
-    subtitle: Text(
-      _dateLabel(milestone.date),
-      style: const TextStyle(fontSize: 11),
-    ),
-    trailing: PopupMenuButton<String>(
-      padding: EdgeInsets.zero,
-      onSelected: (action) {
-        if (action == 'edit') _openMilestoneEditor(index);
-        if (action == 'delete') setState(() => _milestones.removeAt(index));
-      },
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'edit', child: Text('Edit')),
-        PopupMenuItem(value: 'delete', child: Text('Delete')),
-      ],
-    ),
   );
   Future<void> _reset() async {
     final confirmed = await showConfirmDialog(

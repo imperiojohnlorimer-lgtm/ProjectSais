@@ -57,7 +57,7 @@ List<List<Object?>> payrollCsvRows(List<PayrollRecord> rows, String period) => [
     'Status',
     'Hours worked',
     'Payable hours',
-    'Gross pay (PHP)',
+    'Net pay (PHP)',
     'Still to be checked',
   ],
   for (final p in rows)
@@ -2334,7 +2334,7 @@ class _PayrollRow extends StatelessWidget {
                                     ),
                                     cell(
                                       _figure(
-                                        'Gross pay',
+                                        'Net pay',
                                         _peso(record.grossPay),
                                         null,
                                         AppTheme.maroon,
