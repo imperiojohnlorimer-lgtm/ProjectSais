@@ -500,3 +500,91 @@ class ScheduleRequest {
     submittedAt: submittedAt,
   );
 }
+
+// ─── Classes and attendance ──────────────────────────────
+//
+// A Student Assistant can't clock in during a class on their approved class
+// schedule, and a session's paid hours stop when a class starts. Only the
+// approved versions count ([OwnerSchedule.versions], which only a Head may
+// write), never the weekly rules. These mirror the "class rules" of the
+// clock-attendance function, which decides scans: keep them in step.
+
+/// Minutes after midnight when [rule] starts.
+int classStartMinute(RecurringScheduleRule rule) =>
+    rule.startTime.hour * 60 + rule.startTime.minute;
+
+/// Minutes after midnight when [rule] ends.
+int classEndMinute(RecurringScheduleRule rule) =>
+    rule.endTime.hour * 60 + rule.endTime.minute;
+
+/// The classes on [day], from the version in effect then (see
+/// [ClassScheduleVersion.inEffect]), earliest first.
+List<RecurringScheduleRule> classesOn(
+  List<ClassScheduleVersion> versions,
+  DateTime day, {
+  String? academicYear,
+}) {
+  final version = ClassScheduleVersion.inEffect(
+    versions,
+    day,
+    academicYear: academicYear,
+  );
+  if (version == null) return const [];
+  return version.subjects
+      .where(
+        (s) =>
+            s.weekday == day.weekday && classEndMinute(s) > classStartMinute(s),
+      )
+      .toList()
+    ..sort((a, b) => classStartMinute(a).compareTo(classStartMinute(b)));
+}
+
+/// The class going on at [minute], or null. A class ending at 9:00 is over
+/// at 9:00.
+RecurringScheduleRule? classAt(
+  List<RecurringScheduleRule> classes,
+  int minute,
+) {
+  for (final c in classes) {
+    if (classStartMinute(c) <= minute && minute < classEndMinute(c)) return c;
+  }
+  return null;
+}
+
+/// The first class that overlaps [start]..[end], or null.
+RecurringScheduleRule? classOverlapping(
+  List<RecurringScheduleRule> classes,
+  int start,
+  int end,
+) {
+  RecurringScheduleRule? first;
+  for (final c in classes) {
+    if (classStartMinute(c) < end && start < classEndMinute(c)) {
+      if (first == null || classStartMinute(c) < classStartMinute(first)) {
+        first = c;
+      }
+    }
+  }
+  return first;
+}
+
+/// Where a session from [inMinute] to [outMinute] stops counting: the
+/// earliest class it runs into, and the minute pay stops (the class's
+/// start, or the time-in itself when that fell in the class). Null when it
+/// runs into none.
+({RecurringScheduleRule meeting, int at})? classCut(
+  List<RecurringScheduleRule> classes,
+  int inMinute,
+  int outMinute,
+) {
+  final first = classOverlapping(classes, inMinute, outMinute);
+  if (first == null) return null;
+  final start = classStartMinute(first);
+  return (meeting: first, at: start > inMinute ? start : inMinute);
+}
+
+/// "IT 401, 7:30 AM–9:00 AM".
+String classLabel(RecurringScheduleRule rule) =>
+    '${rule.label.trim().isEmpty ? 'Class' : rule.label.trim()}, '
+    '${RecurringScheduleRule.formatTime(rule.startTime)}–'
+    '${RecurringScheduleRule.formatTime(rule.endTime)}';

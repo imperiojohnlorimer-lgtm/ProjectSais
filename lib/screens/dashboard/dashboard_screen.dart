@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
+import '../../models/recurring_schedule.dart';
 import '../../theme/app_theme.dart';
 import '../../tour/tour_steps.dart';
 import '../../tour/tour_targets.dart';
@@ -770,6 +771,28 @@ class _DutyStatus extends StatelessWidget {
             '$session ends at ${_formatClock(end)}. Time out before then, '
             'or this session won\'t count.';
       }
+      // A class on their schedule stops the hours (clock-attendance).
+      final minute = now.hour * 60 + now.minute;
+      final classes = state.myClassesToday(now);
+      final inClass = classAt(classes, minute);
+      final nextClass = classes
+          .where(
+            (c) =>
+                classStartMinute(c) > minute &&
+                (end == null || classStartMinute(c) < end.hour * 60 + end.minute),
+          )
+          .firstOrNull;
+      if (inClass != null) {
+        hint =
+            'Your class ${inClass.label} started at '
+            '${RecurringScheduleRule.formatTime(inClass.startTime)}: hours '
+            'stopped counting then. Time out now.';
+      } else if (nextClass != null) {
+        hint =
+            'Your class ${nextClass.label} starts at '
+            '${RecurringScheduleRule.formatTime(nextClass.startTime)}. Time '
+            'out before it: hours stop counting then.';
+      }
     } else {
       headline = 'Not on duty';
       final session = state.attendanceQrSessionLabel(now);
@@ -783,7 +806,15 @@ class _DutyStatus extends StatelessWidget {
         detail =
             '$session is open until '
             '${_formatClock(state.attendanceQrSessionEnd(now)!)}.';
-        hint = 'Scan the attendance QR code on the Attendance page to time in.';
+        final inClass = classAt(
+          state.myClassesToday(now),
+          now.hour * 60 + now.minute,
+        );
+        hint = inClass != null
+            ? 'You have a class now (${inClass.label}). You can time in when '
+                  'it ends at '
+                  '${RecurringScheduleRule.formatTime(inClass.endTime)}.'
+            : 'Scan the attendance QR code on the Attendance page to time in.';
       } else if (next != null) {
         detail =
             '${state.attendanceQrSessionLabel(next)} opens at '

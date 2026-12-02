@@ -457,6 +457,10 @@ class AppState extends ChangeNotifier {
   List<AttendanceRecord> attendance = [];
   List<ClassScheduleEntry> classSchedules = [];
 
+  /// The signed-in Student Assistant's approved class schedules, live: no
+  /// clock-in during their classes (see [AppStateClassSchedules.myClassesToday]).
+  List<ClassScheduleVersion> myClassVersions = [];
+
   /// Requests to change a class schedule: every one for the Head, a Student
   /// Assistant's own for them (see class_schedules.dart).
   List<ScheduleRequest> scheduleRequests = [];
@@ -1295,6 +1299,23 @@ class AppState extends ChangeNotifier {
         (list) =>
             classSchedules = list.map(ClassScheduleEntry.fromJson).toList(),
       );
+
+      if (role == 'Student Assistant') {
+        listen(
+          'Own approved class schedule',
+          fs.docStream('recurringSchedules', user.id),
+          (data) {
+            try {
+              myClassVersions = OwnerSchedule.fromJson(data).versions;
+            } catch (error) {
+              // Unreadable: no class notes in the app. The server, which
+              // decides scans, skips what it can't read the same way.
+              debugPrint('Could not read the own class schedule: $error');
+              myClassVersions = [];
+            }
+          },
+        );
+      }
     }
   }
 
@@ -2264,6 +2285,7 @@ class AppState extends ChangeNotifier {
     students = [];
     attendance = [];
     classSchedules = [];
+    myClassVersions = [];
     scheduleRequests = [];
     tasks = [];
     taskDuties = [];
@@ -6000,14 +6022,34 @@ class AppState extends ChangeNotifier {
     );
     // The screens check first and say why; this is the backstop.
     if (manualTimeOutProblem(existing, timeOut) != null) return false;
-    final elapsed = _hoursBetween(existing?.timeIn, timeOut);
+    // Pay stops when a class on the student's schedule starts, as at a scan.
+    final cut = await manualTimeOutClassCut(existing!, timeOut);
+    final current = attendance.cast<AttendanceRecord?>().firstWhere(
+      (r) => r?.id == recordId,
+      orElse: () => null,
+    );
+    // Changed while the schedule was read (clocked out, archived).
+    if (manualTimeOutProblem(current, timeOut) != null) return false;
+    final worked = _hoursBetween(current!.timeIn, timeOut);
+    final inMinute = _parseTimeOfDayMinutes(current.timeIn);
+    final untilClass = cut == null || inMinute == null
+        ? worked
+        : (cut.at - inMinute) / 60.0;
+    final elapsed = untilClass < worked ? untilClass : worked;
+    final classCutShort = elapsed < worked;
     // A person confirming the time-out doesn't lift the weekly cap: the
     // clock-attendance function would have trimmed these hours the same way.
-    final totalHours = existing == null
-        ? elapsed
-        : _hoursWithinWeeklyCap(existing, elapsed);
+    final totalHours = _hoursWithinWeeklyCap(current, elapsed);
 
-    final edit = _attendanceEdit('Time-out recorded at $timeOut');
+    final edit = _attendanceEdit(
+      !classCutShort
+          ? 'Time-out recorded at $timeOut'
+          : cut!.at == inMinute
+          ? 'Time-out recorded at $timeOut; no hours counted: the time-in '
+                'was during class (${cut.meeting.label})'
+          : 'Time-out recorded at $timeOut; hours counted until class at '
+                '${RecurringScheduleRule.formatTime(cut.meeting.startTime)}',
+    );
     attendance = attendance
         .map(
           (r) => r.id != recordId
@@ -6030,15 +6072,17 @@ class AppState extends ChangeNotifier {
         'timeOut': timeOut,
         'totalHours': totalHours,
         'isInvalid': false,
-        // Kept alongside, as clock-attendance does, when the cap trimmed it.
+        // Kept alongside, as clock-attendance does, when a class or the
+        // cap trimmed it.
+        if (classCutShort) 'hoursBeforeClassCut': worked,
         if (totalHours < elapsed) 'hoursBeforeWeeklyCap': elapsed,
         ...edit.fields,
       });
-      if (existing != null) _tellStudentOfEdit(existing, edit.note);
+      _tellStudentOfEdit(current, edit.note);
       return true;
     } catch (error) {
       debugPrint('Failed to save the manual time-out: $error');
-      if (existing != null) _putBackAttendance(existing);
+      _putBackAttendance(current);
       notifyListeners();
       return false;
     }

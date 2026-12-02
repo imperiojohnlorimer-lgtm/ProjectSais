@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
+import '../../models/recurring_schedule.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/web_print_stub.dart'
     if (dart.library.html) '../../utils/web_print.dart'
@@ -897,6 +899,7 @@ class _ClockCardState extends State<_ClockCard> {
                       ),
                     ),
                   ),
+                  const ClassesTodayNote(),
                   const SizedBox(height: 12),
                   const PushNotificationsCard(
                     title: 'Clock-out reminders',
@@ -2193,6 +2196,111 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The signed-in Student Assistant's classes today, under Scan QR Code:
+/// there's no clock-in during them, and hours stop when one starts (the
+/// clock-attendance server decides both). Hidden when there are none.
+class ClassesTodayNote extends StatefulWidget {
+  const ClassesTodayNote({super.key});
+
+  @override
+  State<ClassesTodayNote> createState() => _ClassesTodayNoteState();
+}
+
+class _ClassesTodayNoteState extends State<ClassesTodayNote> {
+  // Redrawn every half minute, so "Class now" comes and goes on time.
+  late final Timer _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => setState(() {}),
+    );
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final now = state.philippineClock();
+    final classes = state.myClassesToday(now);
+    if (classes.isEmpty) return const SizedBox.shrink();
+    final current = classAt(classes, now.hour * 60 + now.minute);
+    String time(TimeOfDay t) => RecurringScheduleRule.formatTime(t);
+    final list = classes
+        .map((c) => '${c.label} ${time(c.startTime)}–${time(c.endTime)}')
+        .join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: current != null ? AppTheme.amber50 : AppTheme.slate50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: current != null ? AppTheme.amber500 : AppTheme.slate200,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.school_outlined,
+              size: 18,
+              color: AppTheme.maroon,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    current != null
+                        ? 'Class now: ${current.label}'
+                        : 'No clock-in during class',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.slate800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    current != null
+                        ? 'You can clock in when it ends at '
+                              '${time(current.endTime)}.'
+                        : 'Hours stop counting when a class starts, so '
+                              'clock out before it.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.slate600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Today: $list',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.slate600,
                     ),
                   ),
                 ],

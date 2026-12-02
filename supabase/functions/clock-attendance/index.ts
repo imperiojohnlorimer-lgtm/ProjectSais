@@ -219,6 +219,174 @@ export function justClockedIn(timeIn: string, now: string): boolean {
 }
 // #endregion record rules
 
+// #region class rules
+// classes.test.ts runs this region on its own, so it must not use anything
+// from the rest of this file.
+//
+// A student assistant can't clock in during a class on their approved
+// class schedule, and a session's paid hours stop when a class starts.
+// Only the approved versions count (`recurringSchedules/{uid}
+// .classSchedules`, which only the Head may write), never the weekly rules
+// a student can edit. These mirror the helpers in
+// lib/models/class_schedule.dart: keep them in step.
+
+/** One class meeting: Monday = 1, minutes after midnight. */
+export type ClassMeeting = {
+  label: string;
+  weekday: number;
+  start: number;
+  end: number;
+};
+
+export type ClassVersion = {
+  academicYear: string | null;
+  effectiveFrom: string; // yyyy-MM-dd
+  subjects: ClassMeeting[];
+};
+
+// deno-lint-ignore no-explicit-any
+type RestValue = any;
+
+function restNumber(value: RestValue): number | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value.integerValue ?? value.doubleValue;
+  const n = typeof raw === "string" ? Number(raw) : raw;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+function restString(value: RestValue): string | null {
+  return value && typeof value.stringValue === "string"
+    ? value.stringValue
+    : null;
+}
+
+function restArray(value: RestValue): RestValue[] {
+  const values = value?.arrayValue?.values;
+  return Array.isArray(values) ? values : [];
+}
+
+function restFields(value: RestValue): Record<string, RestValue> {
+  const fields = value?.mapValue?.fields;
+  return fields && typeof fields === "object" ? fields : {};
+}
+
+/**
+ * The approved class schedules in a `recurringSchedules` document's REST
+ * fields. Anything malformed is skipped rather than refused: a broken
+ * subject must not stop the rest from counting.
+ */
+export function parseClassVersions(
+  fields: Record<string, RestValue> | undefined,
+): ClassVersion[] {
+  const versions: ClassVersion[] = [];
+  for (const raw of restArray(fields?.classSchedules)) {
+    const v = restFields(raw);
+    const effectiveFrom = restString(v.effectiveFrom);
+    if (!effectiveFrom || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) continue;
+    const subjects: ClassMeeting[] = [];
+    for (const rawSubject of restArray(v.subjects)) {
+      const s = restFields(rawSubject);
+      const weekday = restNumber(s.weekday);
+      const parts = [s.startHour, s.startMinute, s.endHour, s.endMinute]
+        .map(restNumber);
+      if (weekday === null || parts.some((p) => p === null)) continue;
+      const [sh, sm, eh, em] = parts as number[];
+      const start = sh * 60 + sm;
+      const end = eh * 60 + em;
+      if (
+        !Number.isInteger(weekday) || weekday < 1 || weekday > 7 ||
+        !(end > start)
+      ) {
+        continue;
+      }
+      const label = (restString(s.label) ?? "").trim();
+      subjects.push({ label: label || "Class", weekday, start, end });
+    }
+    versions.push({
+      academicYear: restString(v.academicYear),
+      effectiveFrom,
+      subjects,
+    });
+  }
+  return versions;
+}
+
+/**
+ * The classes on [day] (yyyy-MM-dd, falling on [weekday], Monday = 1), from
+ * the version in effect then: the newest one started by that day, of
+ * [academicYear] when given (a version with no year counts for any). Of
+ * two starting the same day, the later one in the list. Earliest first.
+ */
+export function classesOn(
+  versions: ClassVersion[],
+  day: string,
+  weekday: number,
+  academicYear: string | null,
+): ClassMeeting[] {
+  let best: ClassVersion | null = null;
+  for (const v of versions) {
+    if (v.effectiveFrom > day) continue;
+    if (
+      academicYear !== null && v.academicYear !== null &&
+      v.academicYear !== academicYear
+    ) {
+      continue;
+    }
+    if (best === null || v.effectiveFrom >= best.effectiveFrom) best = v;
+  }
+  if (best === null) return [];
+  return best.subjects
+    .filter((s) => s.weekday === weekday)
+    .sort((a, b) => a.start - b.start);
+}
+
+/** The class going on at [minute], or null. A class ending at 9:00 is
+ * over at 9:00. */
+export function classNow(
+  classes: ClassMeeting[],
+  minute: number,
+): ClassMeeting | null {
+  return classes.find((c) => c.start <= minute && minute < c.end) ?? null;
+}
+
+/**
+ * Where a session from [inMinute] to [outMinute] stops counting: the
+ * earliest class it runs into, and the minute pay stops (the class's
+ * start, or the time-in itself when that fell in the class). Null when it
+ * runs into none.
+ */
+export function classCut(
+  classes: ClassMeeting[],
+  inMinute: number,
+  outMinute: number,
+): { meeting: ClassMeeting; at: number } | null {
+  let first: ClassMeeting | null = null;
+  for (const c of classes) {
+    if (c.start < outMinute && c.end > inMinute) {
+      if (first === null || c.start < first.start) first = c;
+    }
+  }
+  return first === null
+    ? null
+    : { meeting: first, at: Math.max(inMinute, first.start) };
+}
+
+/** `9:00 AM` for minutes after midnight. */
+export function minutesLabel(minutes: number): string {
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  const shown = hour % 12 === 0 ? 12 : hour % 12;
+  return `${shown}:${String(minute).padStart(2, "0")} ${
+    hour < 12 ? "AM" : "PM"
+  }`;
+}
+
+/** `IT 401, 7:30 AM–9:00 AM`. */
+export function classLabel(c: ClassMeeting): string {
+  return `${c.label}, ${minutesLabel(c.start)}–${minutesLabel(c.end)}`;
+}
+// #endregion class rules
+
 // The Admin's "Weekly Hours Cap" setting: at most this many hours are
 // credited per Monday–Sunday week. The settings screen promises 20.
 const WEEKLY_HOUR_CAP = 20;
@@ -528,6 +696,39 @@ async function otherOfficeNameFor(
   return office?.fields?.name?.stringValue ?? null;
 }
 
+/**
+ * The signed-in student's classes on the day of [wc] (see the class rules).
+ * Any failure to read or understand their schedule document counts as no
+ * classes: a broken document must never turn every scan into an error.
+ * The app's checks fall back the same way.
+ */
+async function classesToday(
+  userId: string,
+  wc: WallClock,
+  academicYear: string | null,
+  token: string,
+): Promise<ClassMeeting[]> {
+  try {
+    const doc = await getDocument(
+      `recurringSchedules/${encodeURIComponent(userId)}`,
+      token,
+    );
+    if (!doc) return [];
+    const day = `${String(wc.year).padStart(4, "0")}-` +
+      `${String(wc.month + 1).padStart(2, "0")}-` +
+      `${String(wc.day).padStart(2, "0")}`;
+    // From the Philippine date, not the server's: before 8 AM in Manila
+    // it is still the day before in UTC.
+    const weekday =
+      ((new Date(Date.UTC(wc.year, wc.month, wc.day)).getUTCDay() + 6) % 7) +
+      1;
+    return classesOn(parseClassVersions(doc.fields), day, weekday, academicYear);
+  } catch (error) {
+    console.error("Could not read the class schedule:", error);
+    return [];
+  }
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -749,6 +950,8 @@ Deno.serve(async (request) => {
     // Like the app, a cap setting that was never saved counts as on.
     const capOn = settings?.fields?.enforceHourCap?.booleanValue !== false;
     const weekHours = capOn ? await hoursOn(userId, weekDates(wc), token) : 0;
+    const academicYear = settings?.fields?.academicYear?.stringValue ?? null;
+    const classes = await classesToday(userId, wc, academicYear, token);
 
     if (open) {
       const timeIn = open.fields?.timeIn?.stringValue ?? "";
@@ -757,12 +960,24 @@ Deno.serve(async (request) => {
         return json({ action: "in", time: timeIn });
       }
       const worked = hoursBetween(timeIn, now);
-      // Credit no more than what's left of the week's cap. The time-in and
-      // time-out stay as they happened; the full figure is kept alongside.
-      const totalHours = capOn
-        ? Math.min(worked, Math.max(0, WEEKLY_HOUR_CAP - weekHours))
+      // Pay stops when a class on their schedule starts: they should have
+      // clocked out for it.
+      const inMinute = parseTimeMinutes(timeIn);
+      const outMinute = parseTimeMinutes(now);
+      const cut = inMinute !== null && outMinute !== null
+        ? classCut(classes, inMinute, outMinute)
+        : null;
+      const credited = cut && inMinute !== null
+        ? Math.min(worked, (cut.at - inMinute) / 60)
         : worked;
-      const capped = totalHours < worked;
+      const classCutShort = credited < worked;
+      // Credit no more than what's left of the week's cap. The time-in and
+      // time-out stay as they happened; the fuller figures are kept
+      // alongside.
+      const totalHours = capOn
+        ? Math.min(credited, Math.max(0, WEEKLY_HOUR_CAP - weekHours))
+        : credited;
+      const capped = totalHours < credited;
 
       const update: Record<string, unknown> = {
         timeOut: { stringValue: now },
@@ -770,8 +985,12 @@ Deno.serve(async (request) => {
       };
       let mask =
         "?updateMask.fieldPaths=timeOut&updateMask.fieldPaths=totalHours";
+      if (classCutShort) {
+        update.hoursBeforeClassCut = { doubleValue: worked };
+        mask += "&updateMask.fieldPaths=hoursBeforeClassCut";
+      }
       if (capped) {
-        update.hoursBeforeWeeklyCap = { doubleValue: worked };
+        update.hoursBeforeWeeklyCap = { doubleValue: credited };
         mask += "&updateMask.fieldPaths=hoursBeforeWeeklyCap";
       }
 
@@ -800,15 +1019,26 @@ Deno.serve(async (request) => {
       if (!patch.ok) {
         throw new Error(`Could not save the time-out (${patch.status}).`);
       }
+      let message = "";
+      if (classCutShort && cut) {
+        const why = `your class ${cut.meeting.label} started at ` +
+          minutesLabel(cut.meeting.start) +
+          (capped ? `, and the ${WEEKLY_HOUR_CAP}-hour weekly limit was reached` : "");
+        const next = outMinute !== null && outMinute < cut.meeting.end
+          ? `You can clock back in when it ends at ${minutesLabel(cut.meeting.end)}.`
+          : "Next time, clock out before class and scan again after it.";
+        message = `Clocked out. Only ${hoursLabel(totalHours)} of ` +
+          `${hoursLabel(worked)} hours counted: ${why}. ${next}`;
+      } else if (capped) {
+        message = `Clocked out. Only ${hoursLabel(totalHours)} of ` +
+          `${hoursLabel(worked)} hours counted: that reaches the ` +
+          `${WEEKLY_HOUR_CAP}-hour weekly limit.`;
+      }
       return json({
         action: "out",
         time: now,
         totalHours,
-        ...(capped && {
-          message: `Clocked out. Only ${hoursLabel(totalHours)} of ` +
-            `${hoursLabel(worked)} hours counted: that reaches the ` +
-            `${WEEKLY_HOUR_CAP}-hour weekly limit.`,
-        }),
+        ...(message && { message }),
       });
     }
 
@@ -830,14 +1060,20 @@ Deno.serve(async (request) => {
       }, 409);
     }
 
+    const inClass = classNow(classes, wc.hour * 60 + wc.minute);
+    if (inClass) {
+      return json({
+        error: `You have a class now (${classLabel(inClass)}). You can ` +
+          `clock in when it ends at ${minutesLabel(inClass.end)}.`,
+      }, 409);
+    }
+
     if (capOn && weekHours >= WEEKLY_HOUR_CAP) {
       return json({
         error: `You've already worked ${WEEKLY_HOUR_CAP} hours this week, ` +
           "the weekly limit. You can clock in again on Monday.",
       }, 409);
     }
-
-    const academicYear = settings?.fields?.academicYear?.stringValue ?? null;
 
     const fields: Record<string, unknown> = {
       studentName: { stringValue: studentName },

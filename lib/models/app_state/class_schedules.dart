@@ -42,6 +42,87 @@ extension AppStateClassSchedules on AppState {
   /// Today in the Philippines as "yyyy-MM-dd".
   String get scheduleToday => ClassScheduleVersion.dayKey(philippineClock());
 
+  // ── Classes and attendance (see class_schedule.dart) ──
+
+  /// The signed-in Student Assistant's classes today (Philippine time),
+  /// from their approved class schedule, earliest first. [now], when
+  /// given, is already a Philippine wall-clock time (from [philippineClock]).
+  List<RecurringScheduleRule> myClassesToday([DateTime? now]) => classesOn(
+    myClassVersions,
+    now ?? philippineClock(),
+    academicYear: academicYear,
+  );
+
+  /// [accountId]'s classes on [day], from their approved class schedule.
+  /// Null when it couldn't be read: then the app checks nothing (the
+  /// clock-attendance server still decides every scan, and falls back the
+  /// same way).
+  Future<List<RecurringScheduleRule>?> classesOf(
+    String accountId,
+    DateTime day,
+  ) async {
+    if (accountId.trim().isEmpty) return const [];
+    try {
+      _firestoreService ??= FirestoreService();
+      // Offline, a read can hang for a while before it fails: don't keep
+      // a staff dialog spinning on it.
+      final owner = await _firestoreService!
+          .getOwnerSchedule(accountId)
+          .timeout(const Duration(seconds: 8));
+      return classesOn(owner.versions, day, academicYear: academicYear);
+    } catch (error) {
+      debugPrint('Could not read the class schedule of $accountId: $error');
+      return null;
+    }
+  }
+
+  /// The account an attendance record belongs to: its `studentId` when
+  /// that is an account (or a roster record linked to one), else the one
+  /// active Student Assistant with its name. Null when there's no telling.
+  String? _accountOfRecord(AttendanceRecord record) {
+    final id = (record.studentId ?? '').trim();
+    if (id.isNotEmpty) {
+      if (users.any((u) => u.id == id)) return id;
+      final linked = students
+          .where((s) => s.id == id && (s.userId ?? '').isNotEmpty)
+          .firstOrNull
+          ?.userId;
+      // A Supervisor may not have the whole roster: try the id as it is.
+      return linked ?? id;
+    }
+    final name = record.studentName.trim().toLowerCase();
+    if (name.isEmpty) return null;
+    final matches = users
+        .where(
+          (u) =>
+              u.role == 'Student Assistant' &&
+              u.status != 'Archived' &&
+              u.name.trim().toLowerCase() == name,
+        )
+        .toList();
+    return matches.length == 1 ? matches.first.id : null;
+  }
+
+  /// Where [record]'s hours stop if it is closed at [timeOut] (`10:00 AM`):
+  /// at the first class on the student's schedule the session runs into,
+  /// as at a scan. Null when it runs into none, or the schedule can't be
+  /// read.
+  Future<({RecurringScheduleRule meeting, int at})?> manualTimeOutClassCut(
+    AttendanceRecord record,
+    String timeOut,
+  ) async {
+    final account = _accountOfRecord(record);
+    final day = attendanceDay(record);
+    final start = _parseTimeOfDayMinutes(record.timeIn);
+    final end = _parseTimeOfDayMinutes(timeOut);
+    if (account == null || day == null || start == null || end == null) {
+      return null;
+    }
+    final classes = await classesOf(account, day);
+    if (classes == null) return null;
+    return classCut(classes, start, end);
+  }
+
   /// Sends the signed-in Student Assistant's new class schedule to the Head.
   /// An older request still waiting is cancelled first: only the newest
   /// counts. Returns a problem to show, or null when sent.

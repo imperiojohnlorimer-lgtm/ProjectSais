@@ -192,6 +192,30 @@ extension AppStateManualAttendance on AppState {
     if (problem != null) return problem;
 
     final date = DateTime(day.year, day.month, day.day);
+    // No attendance during a class on their approved schedule, the same
+    // rule as at a scan. An unreadable schedule checks nothing (classesOf).
+    final classes = await classesOf(assistant.id, date);
+    final clash = classes == null
+        ? null
+        : classOverlapping(
+            classes,
+            _parseTimeOfDayMinutes(timeIn)!,
+            _parseTimeOfDayMinutes(timeOut)!,
+          );
+    if (clash != null) {
+      return '${assistant.name} has a class that day (${classLabel(clash)}). '
+          'Record the time outside class.';
+    }
+    // A scan may have landed while the schedule was read.
+    final again = manualAttendanceProblem(
+      assistant: assistant,
+      day: day,
+      timeIn: timeIn,
+      timeOut: timeOut,
+      now: now,
+    );
+    if (again != null) return again;
+
     final dateLabel =
         '${AppState._monthNames[date.month - 1]} ${date.day}, ${date.year}';
     final dayKey =

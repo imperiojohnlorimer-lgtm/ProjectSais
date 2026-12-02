@@ -135,6 +135,19 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
   `assistantIds` hold the student, and saves that `officeId` on the
   clock-in record. `meta/current_qr`, the old school-wide code, is no
   longer used.
+- **No attendance during class.** The approved class schedule (only
+  `recurringSchedules/{uid}.classSchedules`, the Head-written versions; never
+  the weekly rules) blocks clock-in from a class's start until its end
+  (online classes too), and a session's paid hours stop when a class starts
+  (`hoursBeforeClassCut` keeps the full figure; the weekly cap then trims
+  what is left, `hoursBeforeWeeklyCap`). The function decides scans (its
+  `// #region class rules`, tested by `classes.test.ts`); the app mirrors
+  it in `lib/models/class_schedule.dart` (`classesOn`, `classAt`,
+  `classOverlapping`, `classCut`): Record attendance refuses an overlap,
+  Record time-out applies the cut (`AppState.manualTimeOutClassCut`), and
+  the SA sees `ClassesTodayNote` and dashboard hints from
+  `AppState.myClassVersions` (live). An unreadable schedule means no
+  classes, on both sides. Holidays aren't known to the function.
 - When there was no code to scan, a Supervisor (their offices' SAs) or the
   Head (any SA) records a finished stretch by hand
   (`AppState.recordManualAttendance`, `lib/widgets/record_attendance_dialog.dart`):
