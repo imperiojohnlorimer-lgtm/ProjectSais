@@ -3088,6 +3088,7 @@ class PayrollRecord {
     String? approvedBy,
     String? releasedAt,
     String? releasedBy,
+    bool clearRelease = false,
   }) => PayrollRecord(
     id: id ?? this.id,
     studentId: studentId,
@@ -3105,8 +3106,8 @@ class PayrollRecord {
     status: status ?? this.status,
     approvedAt: approvedAt ?? this.approvedAt,
     approvedBy: approvedBy ?? this.approvedBy,
-    releasedAt: releasedAt ?? this.releasedAt,
-    releasedBy: releasedBy ?? this.releasedBy,
+    releasedAt: clearRelease ? null : releasedAt ?? this.releasedAt,
+    releasedBy: clearRelease ? null : releasedBy ?? this.releasedBy,
     overlappingPayroll: overlappingPayroll,
     requirements: requirements,
     exclusion: exclusion,

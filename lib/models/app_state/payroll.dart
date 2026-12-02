@@ -581,6 +581,79 @@ extension AppStatePayroll on AppState {
     return (count, total);
   }
 
+  /// Takes back the approval of each record in [approved] still Approved
+  /// (what the Admin sees listed): the record is deleted, so they show as
+  /// Ready again. Never a released one. Students were never told of the
+  /// approval, so nobody is told. Returns how many.
+  Future<int> undoPayrollApproval(List<PayrollRecord> approved) async {
+    _firestoreService ??= FirestoreService();
+    var count = 0;
+    try {
+      for (final record in approved) {
+        if (record.status != 'Approved' || record.id.isEmpty) continue;
+        if (!await _firestoreService!.deleteApprovedPayrollRecord(record.id)) {
+          continue;
+        }
+        payrollRecords = payrollRecords
+            .where((p) => p.id != record.id)
+            .toList();
+        count++;
+      }
+    } finally {
+      _notify();
+    }
+    return count;
+  }
+
+  /// Whether [record]'s release can still be taken back: released today
+  /// (Philippine date), the day it was paid out.
+  bool canUndoRelease(PayrollRecord record) =>
+      record.status == 'Released' &&
+      record.id.isNotEmpty &&
+      record.releasedAt == philippineToday();
+
+  /// Takes back today's release of each record in [released] (back to
+  /// Approved) and tells each student. Their earlier "Payout Released"
+  /// stays in their list (only they may delete it). Returns how many.
+  Future<int> undoPayrollRelease(List<PayrollRecord> released) async {
+    _firestoreService ??= FirestoreService();
+    final by = currentUser?.name ?? 'Admin';
+    final today = _formattedToday();
+    var count = 0;
+    try {
+      for (final record in released) {
+        if (!canUndoRelease(record)) continue;
+        final undone = await _firestoreService!.undoPayrollReleaseRecord(
+          record.id,
+          {'releaseUndoneAt': today, 'releaseUndoneBy': by},
+        );
+        if (!undone) continue;
+        payrollRecords = [
+          for (final p in payrollRecords)
+            p.id == record.id
+                ? p.copyWith(status: 'Approved', clearRelease: true)
+                : p,
+        ];
+        count++;
+        _addNotification(
+          AppNotification(
+            id: '',
+            userId: record.studentId,
+            title: 'Payout Release Undone',
+            message:
+                'The release of your pay for ${record.periodLabel} was taken '
+                'back. It will be released again; you will be told then.',
+            type: 'payroll',
+            createdAt: today,
+          ),
+        );
+      }
+    } finally {
+      _notify();
+    }
+    return count;
+  }
+
   /// Requirements of students already approved for [start]–[endInclusive]
   /// (not yet released) that aren't checked any more: the Head returned or
   /// unchecked one after the approval. Like a paper bundle sent back over

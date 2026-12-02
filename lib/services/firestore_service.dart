@@ -2082,6 +2082,41 @@ class FirestoreService {
     });
   }
 
+  /// Deletes payroll record [id] while it is still Approved (an approval
+  /// taken back). Returns whether it did: never a released one.
+  Future<bool> deleteApprovedPayrollRecord(String id) {
+    final ref = _payrollRecords.doc(id);
+    return _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(ref);
+      if (!snapshot.exists ||
+          (snapshot.data() as Map<String, dynamic>)['status'] != 'Approved') {
+        return false;
+      }
+      transaction.delete(ref);
+      return true;
+    });
+  }
+
+  /// Takes the release of payroll record [id] back to Approved while it is
+  /// still Released, with [data] saved alongside. Returns whether it did.
+  Future<bool> undoPayrollReleaseRecord(String id, Map<String, dynamic> data) {
+    final ref = _payrollRecords.doc(id);
+    return _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(ref);
+      if (!snapshot.exists ||
+          (snapshot.data() as Map<String, dynamic>)['status'] != 'Released') {
+        return false;
+      }
+      transaction.update(ref, {
+        ...data,
+        'status': 'Approved',
+        'releasedAt': FieldValue.delete(),
+        'releasedBy': FieldValue.delete(),
+      });
+      return true;
+    });
+  }
+
   // Payroll sheets: the Admin's edited copy of the printed Hourly Wage
   // Payroll, one document per pay period (see PayrollSheet.idForPeriod).
   CollectionReference get _payrollSheets => _db.collection('payrollSheets');

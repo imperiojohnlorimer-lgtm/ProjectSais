@@ -41,6 +41,26 @@ class _Store extends FirestoreService {
   }
 
   @override
+  Future<bool> deleteApprovedPayrollRecord(String id) async {
+    if (payroll[id]?['status'] != 'Approved') return false;
+    payroll.remove(id);
+    return true;
+  }
+
+  @override
+  Future<bool> undoPayrollReleaseRecord(
+    String id,
+    Map<String, dynamic> data,
+  ) async {
+    final current = payroll[id];
+    if (current == null || current['status'] != 'Released') return false;
+    payroll[id] = {...current, ...data, 'status': 'Approved'}
+      ..remove('releasedAt')
+      ..remove('releasedBy');
+    return true;
+  }
+
+  @override
   Future<bool> releasePayrollRecord(
     String id,
     Map<String, dynamic> data,
@@ -265,6 +285,71 @@ void main() {
     });
   });
 
+  group('undo', () {
+    test('an approval taken back leaves them Ready again', () async {
+      await approveAll();
+      final approved = preview().where((p) => p.status == 'Approved').toList();
+      expect(await state.undoPayrollApproval(approved), 2);
+      expect(store.payroll, isEmpty);
+      expect(preview().map((p) => p.status), everyElement('Ready'));
+      expect(store.notifications, isEmpty);
+    });
+
+    test(
+      "today's release taken back is Approved again, the student told",
+      () async {
+        await approveAll();
+        final approved = preview()
+            .where((p) => p.status == 'Approved')
+            .toList();
+        await state.releasePayroll(approved);
+        final released = preview()
+            .where((p) => p.status == 'Released')
+            .toList();
+        expect(released.every(state.canUndoRelease), isTrue);
+
+        expect(await state.undoPayrollRelease(released), 2);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          store.payroll.values.map((p) => p['status']),
+          everyElement('Approved'),
+        );
+        expect(preview().map((p) => p.status), everyElement('Approved'));
+        expect(
+          store.notifications.where(
+            (n) => n['title'] == 'Payout Release Undone',
+          ),
+          hasLength(2),
+        );
+        // Then the approval can be taken back too.
+        expect(
+          await state.undoPayrollApproval(
+            preview().where((p) => p.status == 'Approved').toList(),
+          ),
+          2,
+        );
+      },
+    );
+
+    test("a release from another day can't be undone", () {
+      final old = PayrollRecord(
+        id: 'p1',
+        studentId: 'sa1',
+        studentName: 'Ana Reyes',
+        office: '',
+        periodStart: '2026-08-01',
+        periodEnd: '2026-12-31',
+        periodLabel: _term,
+        monthlyBreakdown: const [],
+        dtrVerified: true,
+        reportVerified: true,
+        status: 'Released',
+        releasedAt: 'Jan 5, 2026',
+      );
+      expect(state.canUndoRelease(old), isFalse);
+    });
+  });
+
   group('on the Payroll page', () {
     Future<void> pump(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1400, 1600);
@@ -313,6 +398,21 @@ void main() {
       expect(find.text('Release is held'), findsOneWidget);
       expect(find.textContaining("Ana Reyes's"), findsWidgets);
       expect(releaseButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('Undo approval puts it back after asking', (tester) async {
+      await approveAll();
+      await pump(tester);
+      await tester.tap(find.text('Undo approval (2)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Take back the approval of 2'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Undo approval').last);
+      await tester.pumpAndSettle();
+      expect(store.payroll, isEmpty);
+      expect(find.textContaining('Undo approval ('), findsNothing);
     });
 
     testWidgets('with a filter on, Release names who it pays', (tester) async {

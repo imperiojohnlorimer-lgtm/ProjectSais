@@ -242,6 +242,81 @@ class _PayrollScreenState extends State<PayrollScreen> {
     }
   }
 
+  /// Takes back the approval of [approved] (what's listed), after asking.
+  Future<void> _confirmUndoApproval(
+    BuildContext context,
+    AppState state,
+    List<PayrollRecord> approved,
+  ) async {
+    if (approved.isEmpty) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Undo Approval',
+      message:
+          'Take back the approval of ${approved.length} Student Assistant(s) '
+          'for $_periodLabel? They go back to Ready and can be approved '
+          'again. Nobody is notified (they were not told of the approval).',
+      confirmLabel: 'Undo approval',
+      confirmColor: AppTheme.red500,
+    );
+    if (!confirmed || !context.mounted) return;
+    setState(() => _busyAction = 'undo_approval');
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final count = await state.undoPayrollApproval(approved);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Approval taken back for $count.')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not undo the approval: $e'),
+          backgroundColor: AppTheme.red500,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAction = null);
+    }
+  }
+
+  /// Takes back today's release of [released], after asking.
+  Future<void> _confirmUndoRelease(
+    BuildContext context,
+    AppState state,
+    List<PayrollRecord> released,
+  ) async {
+    if (released.isEmpty) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: "Undo Today's Release",
+      message:
+          'Take back today\'s release for ${released.length} Student '
+          'Assistant(s)? They go back to Approved, and each is told the '
+          'release was taken back and will be done again. Only a release '
+          'made today can be undone.',
+      confirmLabel: 'Undo release',
+      confirmColor: AppTheme.red500,
+    );
+    if (!confirmed || !context.mounted) return;
+    setState(() => _busyAction = 'undo_release');
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final count = await state.undoPayrollRelease(released);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Release taken back for $count.')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not undo the release: $e'),
+          backgroundColor: AppTheme.red500,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAction = null);
+    }
+  }
+
   Future<void> _confirmRelease(
     BuildContext context,
     AppState state,
@@ -1255,6 +1330,46 @@ class _PayrollScreenState extends State<PayrollScreen> {
                     ],
                   ),
           ),
+          if (approved.isNotEmpty ||
+              released.any(state.canUndoRelease)) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (approved.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: _busyAction != null
+                        ? null
+                        : () => _confirmUndoApproval(context, state, approved),
+                    icon: const Icon(Icons.undo_rounded, size: 16),
+                    label: Text('Undo approval (${approved.length})'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.slate700,
+                    ),
+                  ),
+                if (released.any(state.canUndoRelease))
+                  OutlinedButton.icon(
+                    onPressed: _busyAction != null
+                        ? null
+                        : () => _confirmUndoRelease(
+                            context,
+                            state,
+                            released.where(state.canUndoRelease).toList(),
+                          ),
+                    icon: const Icon(Icons.undo_rounded, size: 16),
+                    label: Text(
+                      "Undo today's release "
+                      '(${released.where(state.canUndoRelease).length})',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.slate700,
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 18),
           Row(
             children: [

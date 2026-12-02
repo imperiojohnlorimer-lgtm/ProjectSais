@@ -233,7 +233,10 @@ hours who weren't approved only get a warning. Release follows the
 filters and its dialog names them. When the Head's checks leave nobody not
 ready, each Admin gets "Payroll Ready to Approve" once per term
 (`_tellAdminsIfPayrollReady`, fixed id, quiet). Dates past the term show a
-warning. A Student Assistant reads only their own
+warning. The Admin can undo an approval (`undoPayrollApproval`: deletes
+records still Approved, nobody told) and a release made **today**
+(`undoPayrollRelease`: back to Approved, student told). A Student
+Assistant reads only their own
 `payrollChecks` document and own `payrollRecords` (live listeners in
 `_startLiveData`); `AppState.myPay` feeds the dashboard's My Pay card.
 The same dashboard's My Office card shows the office(s) the Student
