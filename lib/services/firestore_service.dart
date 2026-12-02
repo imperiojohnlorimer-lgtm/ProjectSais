@@ -2275,6 +2275,8 @@ class FirestoreService {
       'studentIdCheckedBy': a.studentIdCheckedBy,
       'studentIdCheckedAt': a.studentIdCheckedAt,
       'applicationForm': a.applicationForm?.toJson(),
+      'archivedAt': a.archivedAt,
+      'archivedBy': a.archivedBy,
     }..removeWhere((k, v) => v == null);
     if (a.id.isNotEmpty) {
       await _applications.doc(a.id).set(data);
@@ -2282,6 +2284,24 @@ class FirestoreService {
       await _applications.add(data);
     }
   }
+
+  /// Archives application [id] (with [by], the Head's name) or, with
+  /// [archived] false, puts it back. Only those two fields change.
+  Future<void> setApplicationArchived(
+    String id, {
+    required bool archived,
+    String? by,
+  }) => _applications.doc(id).update(
+    archived
+        ? {
+            'archivedAt': DateTime.now().toUtc().toIso8601String(),
+            'archivedBy': by ?? 'Head',
+          }
+        : {
+            'archivedAt': FieldValue.delete(),
+            'archivedBy': FieldValue.delete(),
+          },
+  );
 
   CollectionReference get _screeningRecords =>
       _db.collection('screeningRecords');

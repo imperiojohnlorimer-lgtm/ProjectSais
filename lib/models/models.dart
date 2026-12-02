@@ -1696,6 +1696,13 @@ class Application {
   /// Assistantship. Null on applications submitted before the form was added.
   final ApplicationFormData? applicationForm;
 
+  /// When the Head archived it (ISO, UTC) and who: it leaves the Head's
+  /// Applications list (shown under "Archived"). Nothing else changes: the
+  /// student sees it as before.
+  final String? archivedAt;
+  final String? archivedBy;
+  bool get isArchived => archivedAt != null;
+
   /// Whether [requirement] (as saved, maybe "label::type") is the school
   /// ID: by its label, in any case.
   static bool isSchoolIdRequirement(String requirement) =>
@@ -1742,6 +1749,8 @@ class Application {
     this.studentIdCheckedBy,
     this.studentIdCheckedAt,
     this.applicationForm,
+    this.archivedAt,
+    this.archivedBy,
   });
 
   /// 'Accepted' is how some older approvals were saved.
@@ -1784,6 +1793,8 @@ class Application {
             Map<String, dynamic>.from(json['applicationForm'] as Map),
           )
         : null,
+    archivedAt: _textOrNull(json['archivedAt']),
+    archivedBy: _textOrNull(json['archivedBy']),
   );
 
   static String? _textOrNull(Object? value) {
@@ -1799,7 +1810,12 @@ class Application {
     String? studentIdCheckedBy,
     String? studentIdCheckedAt,
     ApplicationFormData? applicationForm,
+    String? archivedAt,
+    String? archivedBy,
+    bool clearArchive = false,
   }) => Application(
+    archivedAt: clearArchive ? null : archivedAt ?? this.archivedAt,
+    archivedBy: clearArchive ? null : archivedBy ?? this.archivedBy,
     classSchedule: classSchedule,
     studentNumber: studentNumber,
     studentIdCheckedBy: studentIdCheckedBy ?? this.studentIdCheckedBy,

@@ -245,6 +245,42 @@ extension AppStateApplicationsAndFolders on AppState {
   /// The Head marks [id]'s Student ID as checked against the photo of the
   /// school ID. Nobody goes to screening or is approved before this. Saved
   /// first; a failed save throws and changes nothing.
+  /// Archives application [id] (Head only), or puts it back with
+  /// [archived] false: it leaves or rejoins the Head's Applications list.
+  /// Returns why it couldn't, or null when saved.
+  Future<String?> setApplicationArchived(String id, bool archived) async {
+    if (role != 'Head') return 'Only the Head can archive applications.';
+    final original = applications.where((a) => a.id == id).firstOrNull;
+    if (original == null) return 'This application is no longer listed.';
+    final by = currentUser?.name ?? 'Head';
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.setApplicationArchived(
+        id,
+        archived: archived,
+        by: by,
+      );
+    } catch (error) {
+      debugPrint('Could not archive application $id: $error');
+      return archived
+          ? 'Could not archive it. Check your connection and try again.'
+          : 'Could not restore it. Check your connection and try again.';
+    }
+    applications = [
+      for (final a in applications)
+        a.id != id
+            ? a
+            : archived
+            ? a.copyWith(
+                archivedAt: DateTime.now().toUtc().toIso8601String(),
+                archivedBy: by,
+              )
+            : a.copyWith(clearArchive: true),
+    ];
+    _notify();
+    return null;
+  }
+
   Future<void> markStudentIdChecked(String id) async {
     final original = applications.where((a) => a.id == id).firstOrNull;
     if (original == null || original.isStudentIdChecked) return;

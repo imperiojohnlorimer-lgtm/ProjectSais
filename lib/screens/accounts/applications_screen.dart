@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../services/endorsement_document_service.dart';
+import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/csv_export.dart';
 import '../../utils/philippine_dates.dart';
@@ -87,6 +88,9 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
     Application.waitlisted,
   ];
   String statusFilter = 'All';
+
+  /// The status filter's last choice: the Head's archived applications.
+  static const _archived = 'Archived';
   String departmentFilter = 'All';
   String campusFilter = 'All';
 
@@ -141,10 +145,16 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final allApps = state.currentApplications;
-    int count(bool Function(Application) test) => allApps.where(test).length;
+    // Archived applications are only listed under "Archived".
+    final current = state.currentApplications;
+    final liveApps = current.where((a) => !a.isArchived).toList();
+    final archivedApps = current.where((a) => a.isArchived).toList();
+    final viewingArchived = statusFilter == _archived;
+    final allApps = viewingArchived ? archivedApps : liveApps;
+    int count(bool Function(Application) test) => liveApps.where(test).length;
     final statusCounts = <String, int>{
-      'All': allApps.length,
+      'All': liveApps.length,
+      _archived: archivedApps.length,
       Application.pending: count((a) => a.status == Application.pending),
       Application.forScreening: count(
         (a) => a.status == Application.forScreening,
@@ -159,6 +169,7 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
       'All',
       ..._statuses,
       if (statusCounts[Application.rejected]! > 0) Application.rejected,
+      if (archivedApps.isNotEmpty) _archived,
     ];
     if (!statusOptions.contains(statusFilter)) statusFilter = 'All';
     final pickedFraction = allApps.isEmpty
@@ -196,9 +207,10 @@ class _ApplicationsPanelState extends State<ApplicationsPanel> {
 
     final query = widget.search.trim().toLowerCase();
     final apps = allApps.where((a) {
-      if (statusFilter == Application.approved
-          ? !a.isApproved
-          : statusFilter != 'All' && a.status != statusFilter) {
+      if (!viewingArchived &&
+          (statusFilter == Application.approved
+              ? !a.isApproved
+              : statusFilter != 'All' && a.status != statusFilter)) {
         return false;
       }
       if (query.isNotEmpty &&
@@ -1974,6 +1986,11 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
                       width: double.infinity,
                       child: _actions(context, offices, screening != null),
                     ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: _archiveButton(context),
+                    ),
                   ],
                 ],
               ),
@@ -2377,6 +2394,57 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Archives the card (after asking), or puts an archived one back.
+  Widget _archiveButton(BuildContext context) {
+    final archived = app.isArchived;
+    return TextButton.icon(
+      onPressed: _deciding != null
+          ? null
+          : () async {
+              if (!archived) {
+                final confirmed = await showConfirmDialog(
+                  context,
+                  title: 'Archive application?',
+                  message:
+                      '${app.applicantName}\'s application leaves this list and '
+                      'is kept under "Archived", where you can restore it. '
+                      'Nothing else changes: the student sees it as before'
+                      '${app.isUndecided ? ' (still waiting on you)' : ''}.',
+                  confirmLabel: 'Archive',
+                  confirmColor: AppTheme.slate700,
+                );
+                if (!confirmed || !context.mounted) return;
+              }
+              setState(() => _deciding = 'archive');
+              final problem = await state.setApplicationArchived(
+                app.id,
+                !archived,
+              );
+              if (mounted) setState(() => _deciding = null);
+              if (!context.mounted) return;
+              AppSnackBar.show(
+                context,
+                problem ??
+                    (archived
+                        ? '${app.applicantName}\'s application is back in the list.'
+                        : '${app.applicantName}\'s application was archived.'),
+                type: problem == null ? SnackType.success : SnackType.error,
+              );
+            },
+      icon: _decisionIcon(
+        'archive',
+        archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+        AppTheme.slate600,
+      ),
+      label: Text(
+        _deciding == 'archive'
+            ? (archived ? 'Restoring...' : 'Archiving...')
+            : (archived ? 'Restore' : 'Archive'),
+      ),
+      style: TextButton.styleFrom(foregroundColor: AppTheme.slate600),
     );
   }
 

@@ -33,6 +33,19 @@ class _Store extends FirestoreService with AccountWrites {
   Future<void> setApplication(Application a) async => applications[a.id] = a;
 
   @override
+  Future<void> setApplicationArchived(
+    String id, {
+    required bool archived,
+    String? by,
+  }) async {
+    final a = applications[id];
+    if (a == null) throw Exception('not-found');
+    applications[id] = archived
+        ? a.copyWith(archivedAt: '2026-12-02T00:00:00.000Z', archivedBy: by)
+        : a.copyWith(clearArchive: true);
+  }
+
+  @override
   Future<void> addNotification(Map<String, dynamic> payload) async =>
       notifications.add(payload);
 
@@ -836,6 +849,39 @@ void main() {
         findsOneWidget,
       );
       expect(store.applications, isEmpty);
+    });
+
+    testWidgets('the Head archives an application and restores it', (
+      tester,
+    ) async {
+      final app = _application(status: Application.approved, checked: true);
+      store.applications[app.id] = app;
+      state.applications = [app];
+      await pump(
+        tester,
+        const ApplicantScreeningScreen(),
+        const Size(1440, 1400),
+      );
+      await openApplicationCards(tester);
+
+      await tester.ensureVisible(find.text('Archive'));
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('Archive application?'), findsOneWidget);
+      await tester.tap(find.text('Archive').last);
+      await tester.pumpAndSettle();
+
+      expect(store.applications[app.id]!.isArchived, isTrue);
+      expect(store.applications[app.id]!.archivedBy, 'Helen Head');
+      // Off the list, kept under "Archived".
+      expect(find.text('Sam Student'), findsNothing);
+      await tester.tap(find.text('Archived'));
+      await tester.pumpAndSettle();
+      await openApplicationCards(tester);
+      await tester.ensureVisible(find.text('Restore'));
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(store.applications[app.id]!.isArchived, isFalse);
     });
 
     testWidgets('the Head checks the ID before sending to screening', (

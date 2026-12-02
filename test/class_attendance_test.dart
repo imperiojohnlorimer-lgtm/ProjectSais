@@ -368,6 +368,12 @@ void main() {
           _version(allDay, effectiveFrom: '2026-01-01', academicYear: null),
         ];
       await pump(tester, state);
+      // The class ends at 11:59 PM: in that last minute it's over.
+      final now = state.philippineClock();
+      if (now.hour == 23 && now.minute == 59) {
+        expect(find.text('No clock-in during class'), findsOneWidget);
+        return;
+      }
       expect(find.text('Class now: IT 401'), findsOneWidget);
       expect(
         find.text('You can clock in when it ends at 11:59 PM.'),
