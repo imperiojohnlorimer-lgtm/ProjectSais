@@ -102,3 +102,20 @@ test('a scan keeps the most telling reason across crops and turns', () => {
   assert.equal(P.isFinalFailure(notMarsu), false);
   assert.equal(P.isFinalFailure(ok), false);
 });
+
+test('reads an older card whose crease or glare splits the campus letter', () => {
+  // OCR of a worn purple card (made-up name and number): "MARINDUQUE" came
+  // out as "NARINDUOUS", and a crease across the B as an extra stroke.
+  const creased = P.parseSchoolId(
+    'NARINDUOUS ox f | J 21131234 vy J STUDINT NUM - JUAN D. CRUZ Technology',
+  );
+  assert.equal(creased.ok, true);
+  assert.equal(creased.studentId, '21B1234');
+  // B read as 3, with no stroke.
+  assert.equal(P.parseSchoolId('NARINDUG\n2131234').studentId, '21B1234');
+  // A stroke before a letter that was read right.
+  assert.equal(P.parseSchoolId('MarSU\n21|B1234').studentId, '21B1234');
+  // Not on another card, and not outside the years students enroll in.
+  assert.equal(P.parseSchoolId('ACME CARD\n21131234').ok, false);
+  assert.equal(P.parseSchoolId('NARINDUOUS\n12131234').ok, false);
+});

@@ -60,7 +60,9 @@
     return raw.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
   }
 
-  const OCR_CAMPUS_MAP = { '8': 'B', '5': 'S', '6': 'G', '7': 'T' };
+  // Bold campus letters OCR often reads as digits. B also reads as 3 (its
+  // left stroke lost, e.g. under a crease in the card).
+  const OCR_CAMPUS_MAP = { '8': 'B', '3': 'B', '5': 'S', '6': 'G', '7': 'T' };
 
   function extractStudentId(text, options) {
     const exact = /\b(\d{2}[A-Za-z]\d{4})\b/g;
@@ -74,18 +76,26 @@
       if (/^\d{2}[A-Z]\d{4}$/.test(candidate)) return candidate;
     }
     if (options && options.allowOcrCampusDigit) {
-      const campusLookalike = /\b([0-9OoIl|]{2})([8567])([0-9OoIl|]{4})\b/g;
+      // On a MarSU ID only: the campus letter read as a digit, and a crease,
+      // card edge or glare line just before it read as one more stroke
+      // (|, 1, I, l, !), as in "19131496" for 19B1496.
+      const campusLookalike =
+        /\b([0-9OoIl|]{2})[|Il1!]?([A-Za-z83567])([0-9OoIl|]{4})\b/g;
       for (const m of text.matchAll(campusLookalike)) {
         const yy = fixOcrDigits(m[1]);
         const seq = fixOcrDigits(m[3]);
         const yearNum = Number(yy);
+        const campus = /[A-Za-z]/.test(m[2])
+          ? m[2].toUpperCase()
+          : OCR_CAMPUS_MAP[m[2]];
         if (
+          campus &&
           /^\d{2}$/.test(yy) &&
           yearNum >= 15 &&
           yearNum <= 28 &&
           /^\d{4}$/.test(seq)
         ) {
-          return yy + OCR_CAMPUS_MAP[m[2]] + seq;
+          return yy + campus + seq;
         }
       }
     }
@@ -99,6 +109,9 @@
     if (/\btanza\b/i.test(text) && /\bbo[o0]?ac\b/i.test(text)) {
       return true;
     }
+    // "MARINDUQUE" on a worn or glossy card: OCR keeps its middle
+    // ("NARINDUG", "NARINDUOUS", "MARINDUOUE").
+    if (/\b[mn]?arind[uo]/i.test(text)) return true;
     const words = text.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/);
     for (const w of words) {
       if (w.length >= 8 && w.length <= 12 && editDistance(w, 'marinduque') <= 2) {

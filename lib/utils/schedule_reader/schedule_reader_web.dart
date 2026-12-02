@@ -114,7 +114,7 @@ Future<void> _loadScripts() {
     try {
       for (final src in const [
         'schedule-reader/sais-schedule-layout.js?v=4',
-        'schedule-reader/sais-id-parser.js?v=4',
+        'schedule-reader/sais-id-parser.js?v=5',
         'schedule-reader/sais-schedule.js?v=4',
       ]) {
         final done = Completer<void>();
