@@ -462,6 +462,7 @@ void main() {
           color: Colors.blue,
           icon: Icons.school_outlined,
           isSubject: true,
+          units: '3',
         ),
       ],
     );

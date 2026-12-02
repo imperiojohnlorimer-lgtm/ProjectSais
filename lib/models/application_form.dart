@@ -226,7 +226,9 @@ class ApplicationFormData {
     req(programAndYear, 'your program of study and year');
     if (remainingUnits.trim().isEmpty) {
       issues.add('Enter your remaining units including this term.');
-    } else if (parseIntInRange(remainingUnits, 1, 999) == null) {
+    } else if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(remainingUnits.trim()) ||
+        (double.tryParse(remainingUnits.trim()) ?? 0) <= 0 ||
+        (double.tryParse(remainingUnits.trim()) ?? 1000) > 999) {
       issues.add('Enter a valid number for remaining units.');
     }
     if (remainingTerms.trim().isEmpty) {

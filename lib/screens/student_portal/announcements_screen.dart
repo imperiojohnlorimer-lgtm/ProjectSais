@@ -1447,6 +1447,18 @@ class _ApplyDialogState extends State<ApplyDialog> {
     }
   }
 
+  /// The class schedule's units this term, for the Application Form's
+  /// units box (linked), or null until every subject has its units.
+  String? get _scheduleUnits {
+    final units = classRowUnits(_schedule.rows);
+    if (_schedule.rows.isEmpty ||
+        units.missing.isNotEmpty ||
+        units.invalid.isNotEmpty) {
+      return null;
+    }
+    return unitsLabel(units.total);
+  }
+
   Future<void> _submit(AppState state) async {
     // The form may have been open since the call closed or its deadline
     // passed.
@@ -1485,6 +1497,15 @@ class _ApplyDialogState extends State<ApplyDialog> {
       });
       return;
     }
+    // At most 15 units this term may apply (the school's rule).
+    final unitsProblem = applicationUnitsProblem(_schedule.rows);
+    if (unitsProblem != null) {
+      setState(() {
+        _noticeIsError = true;
+        _notice = unitsProblem;
+      });
+      return;
+    }
     final studentId = _studentIdCtrl.text.trim().toUpperCase();
     if (!_uploaded.containsKey(_schoolIdKey) || !isValidStudentId(studentId)) {
       setState(() {
@@ -1508,7 +1529,11 @@ class _ApplyDialogState extends State<ApplyDialog> {
       });
       return;
     }
-    if (_applicationForm == null || _applicationForm!.problems().isNotEmpty) {
+    if (_applicationForm == null ||
+        _applicationForm!
+            .copyWith(remainingUnits: _scheduleUnits ?? '')
+            .problems()
+            .isNotEmpty) {
       setState(() {
         _noticeIsError = true;
         _notice = 'Please fill out the Application Form before submitting.';
@@ -1553,6 +1578,8 @@ class _ApplyDialogState extends State<ApplyDialog> {
     final syncedForm = _applicationForm!.copyWith(
       academicYear: state.academicYear,
       studentNumber: studentId,
+      // Linked to the class schedule's total.
+      remainingUnits: _scheduleUnits,
       dateSubmitted: today,
     );
 
@@ -1876,6 +1903,7 @@ class _ApplyDialogState extends State<ApplyDialog> {
           // One file is read at a time: starting one read stops the other.
           enabled: !_submitting && !_scanningId,
           readOnly: true,
+          askUnits: true,
           reader: widget.scheduleReader,
         ),
         if (_scheduleProblems.isNotEmpty)
@@ -2294,6 +2322,8 @@ class _ApplyDialogState extends State<ApplyDialog> {
       academicYear: state.academicYear,
       semester: state.academicSemester,
       studentNumber: _studentIdCtrl.text.trim().toUpperCase(),
+      unitsFromSchedule: true,
+      scheduleUnits: _scheduleUnits,
       initialData: _applicationForm,
       initialPhotoBytes: _photoBytes,
       initialPhotoExt: _photoExt,
@@ -2315,6 +2345,7 @@ class _ApplyDialogState extends State<ApplyDialog> {
     final synced = form.copyWith(
       academicYear: state.academicYear,
       studentNumber: _studentIdCtrl.text.trim().toUpperCase(),
+      remainingUnits: _scheduleUnits ?? '',
       dateSubmitted: form.dateSubmitted.isNotEmpty
           ? form.dateSubmitted
           : state.philippineToday(),

@@ -122,6 +122,88 @@ Application _application(
   studentIdCheckedAt: checked ? '2026-10-02T02:00:00.000Z' : null,
 );
 
+/// A rejected application that applies again, with [schedule] instead of
+/// its one 3-unit subject when given.
+Application _rejectedApplication({ClassScheduleSubmission? schedule}) {
+  return Application(
+    id: 'app_stu1_2026-2027',
+    announcementId: 'call1',
+    announcementTitle: Application.generalTitle,
+    applicantId: 'stu1',
+    applicantName: 'Sam Student',
+    appliedAt: 'Oct 2, 2026',
+    status: Application.rejected,
+    remarks: 'Wrong file for "Resume"',
+    skills: const ['Typing'],
+    academicYear: '2026-2027',
+    classSchedule:
+        schedule ??
+        ClassScheduleSubmission(
+          fileName: 'schedule.png',
+          filePath: 'schedules/stu1/1/schedule.png',
+          subjects: [
+            RecurringScheduleRule(
+              id: 's1',
+              ownerName: 'Sam Student',
+              label: 'Math 1',
+              weekday: 1,
+              startTime: const TimeOfDay(hour: 8, minute: 0),
+              endTime: const TimeOfDay(hour: 10, minute: 0),
+              color: Colors.blue,
+              icon: Icons.school_outlined,
+              isSubject: true,
+              units: '3',
+            ),
+          ],
+        ),
+    studentNumber: '23B0626',
+    applicationForm: const ApplicationFormData(
+      semester: '1st Sem',
+      academicYear: '2026-2027',
+      surname: 'Student',
+      firstName: 'Sam',
+      programAndYear: 'BSIT - 3rd Year',
+      remainingUnits: '24',
+      remainingTerms: '2',
+      dateOfBirth: 'Jan 1, 2005',
+      age: '21',
+      placeOfBirth: 'Boac, Marinduque',
+      email: 'sam@marsu.edu.ph',
+      citizenship: 'Filipino',
+      gender: 'Male',
+      civilStatus: 'Single',
+      religion: 'Catholic',
+      residingAt: "Parent's House",
+      emergencyContactName: 'Maria Student',
+      emergencyContactNumber: '0917 123 4567',
+      permanentAddress: 'Boac, Marinduque',
+      contactNumber: '0917 000 0000',
+      gwa: '1.75',
+      reasonsForAvailing: 'To support my studies.',
+    ),
+    submittedDocuments: [
+      ApplicationDocument(
+        id: 'd0',
+        applicationId: 'app_stu1_2026-2027',
+        requirementName: 'School ID',
+        fileName: 'id.jpg',
+        uploadedAt: 'Oct 2, 2026',
+        fileSize: 0.4,
+        storagePath: 'applications/stu1/1/id.jpg',
+      ),
+      ApplicationDocument(
+        id: 'd1',
+        applicationId: 'app_stu1_2026-2027',
+        requirementName: 'Resume::pdf',
+        fileName: 'resume.pdf',
+        uploadedAt: 'Oct 2, 2026',
+        fileSize: 0.5,
+        storagePath: 'applications/stu1/1/resume.pdf',
+      ),
+    ],
+  );
+}
+
 void main() {
   late _Store store;
   late AppState state;
@@ -725,82 +807,7 @@ void main() {
         ..users = [_student]
         ..skills = ['Typing']
         ..announcements = [_call()]
-        ..applications = [
-          Application(
-            id: 'app_stu1_2026-2027',
-            announcementId: 'call1',
-            announcementTitle: Application.generalTitle,
-            applicantId: 'stu1',
-            applicantName: 'Sam Student',
-            appliedAt: 'Oct 2, 2026',
-            status: Application.rejected,
-            remarks: 'Wrong file for "Resume"',
-            skills: const ['Typing'],
-            academicYear: '2026-2027',
-            classSchedule: ClassScheduleSubmission(
-              fileName: 'schedule.png',
-              filePath: 'schedules/stu1/1/schedule.png',
-              subjects: [
-                RecurringScheduleRule(
-                  id: 's1',
-                  ownerName: 'Sam Student',
-                  label: 'Math 1',
-                  weekday: 1,
-                  startTime: const TimeOfDay(hour: 8, minute: 0),
-                  endTime: const TimeOfDay(hour: 10, minute: 0),
-                  color: Colors.blue,
-                  icon: Icons.school_outlined,
-                  isSubject: true,
-                ),
-              ],
-            ),
-            studentNumber: '23B0626',
-            applicationForm: const ApplicationFormData(
-              semester: '1st Sem',
-              academicYear: '2026-2027',
-              surname: 'Student',
-              firstName: 'Sam',
-              programAndYear: 'BSIT - 3rd Year',
-              remainingUnits: '24',
-              remainingTerms: '2',
-              dateOfBirth: 'Jan 1, 2005',
-              age: '21',
-              placeOfBirth: 'Boac, Marinduque',
-              email: 'sam@marsu.edu.ph',
-              citizenship: 'Filipino',
-              gender: 'Male',
-              civilStatus: 'Single',
-              religion: 'Catholic',
-              residingAt: "Parent's House",
-              emergencyContactName: 'Maria Student',
-              emergencyContactNumber: '0917 123 4567',
-              permanentAddress: 'Boac, Marinduque',
-              contactNumber: '0917 000 0000',
-              gwa: '1.75',
-              reasonsForAvailing: 'To support my studies.',
-            ),
-            submittedDocuments: [
-              ApplicationDocument(
-                id: 'd0',
-                applicationId: 'app_stu1_2026-2027',
-                requirementName: 'School ID',
-                fileName: 'id.jpg',
-                uploadedAt: 'Oct 2, 2026',
-                fileSize: 0.4,
-                storagePath: 'applications/stu1/1/id.jpg',
-              ),
-              ApplicationDocument(
-                id: 'd1',
-                applicationId: 'app_stu1_2026-2027',
-                requirementName: 'Resume::pdf',
-                fileName: 'resume.pdf',
-                uploadedAt: 'Oct 2, 2026',
-                fileSize: 0.5,
-                storagePath: 'applications/stu1/1/resume.pdf',
-              ),
-            ],
-          ),
-        ];
+        ..applications = [_rejectedApplication()];
 
       await pump(
         tester,
@@ -848,6 +855,8 @@ void main() {
       // The class schedule sent last time goes again, with its file listed.
       expect(saved.classSchedule!.filePath, 'schedules/stu1/1/schedule.png');
       expect(saved.classSchedule!.subjects.single.label, 'Math 1');
+      // The Application Form's units follow the class schedule (linked).
+      expect(saved.applicationForm!.remainingUnits, '3');
       expect(
         saved.submittedDocuments.last.requirementName,
         ClassScheduleSubmission.requirementName,
@@ -856,6 +865,64 @@ void main() {
         store.sentTo('head1').single['message'],
         'Sam Student applied again to be a Student Assistant.',
       );
+    });
+
+    testWidgets("more than 15 units this term can't apply", (tester) async {
+      final base = _rejectedApplication();
+      final first = base.classSchedule!.subjects.single;
+      state
+        ..currentUser = _student
+        ..users = [_student]
+        ..skills = ['Typing']
+        ..announcements = [_call()]
+        ..applications = [
+          _rejectedApplication(
+            schedule: ClassScheduleSubmission(
+              fileName: 'schedule.png',
+              filePath: 'schedules/stu1/1/schedule.png',
+              subjects: [
+                for (var i = 0; i < 6; i++)
+                  RecurringScheduleRule(
+                    id: 's$i',
+                    ownerName: first.ownerName,
+                    label: 'Subject $i',
+                    weekday: i + 1,
+                    startTime: first.startTime,
+                    endTime: first.endTime,
+                    color: first.color,
+                    icon: first.icon,
+                    isSubject: true,
+                    units: '3',
+                  ),
+              ],
+            ),
+          ),
+        ];
+
+      await pump(
+        tester,
+        AnnouncementsScreen(
+          fileUploader: (_, path, _) async => 'https://example.com/',
+        ),
+        const Size(390, 900),
+      );
+      await tester.ensureVisible(find.text('Apply Again'));
+      await tester.tap(find.text('Apply Again'));
+      await tester.pumpAndSettle();
+      final submit = find.text('Submit Application');
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Your class schedule adds up to 18 units this term. Students '
+          "carrying more than 15 units can't apply.",
+        ),
+        findsOneWidget,
+      );
+      // Nothing was sent.
+      expect(store.applications['app_stu1_2026-2027'], isNull);
     });
 
     testWidgets('skills picker stays compact, searches, and toggles skills', (

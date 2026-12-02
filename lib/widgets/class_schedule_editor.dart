@@ -110,6 +110,11 @@ class ClassScheduleEditor extends StatefulWidget {
   /// and the Head checks them against the file.
   final bool readOnly;
 
+  /// Asks each subject's units and shows the term's total against
+  /// [maxApplicationUnits] (the Apply form). Where the classes are read-only
+  /// the units are the one thing typed.
+  final bool askUnits;
+
   @visibleForTesting
   final ScheduleUploader? uploader;
   @visibleForTesting
@@ -126,6 +131,7 @@ class ClassScheduleEditor extends StatefulWidget {
     this.enabled = true,
     this.withFile = true,
     this.readOnly = false,
+    this.askUnits = false,
     this.uploader,
     this.reader,
     this.picker,
@@ -463,6 +469,15 @@ class _ClassScheduleEditorState extends State<ClassScheduleEditor> {
                 subjects: c.subjects(ownerName: '', academicYear: null),
               ),
             ),
+            if (widget.askUnits && !c.reading) ...[
+              const SizedBox(height: 12),
+              // Keyed by the rows: a new file starts with empty boxes.
+              _SubjectUnits(
+                key: ObjectKey(c.rows.first),
+                controller: c,
+                enabled: enabled,
+              ),
+            ],
           ],
         ] else if (c.rows.isNotEmpty || !widget.withFile) ...[
           const SizedBox(height: 12),
@@ -492,6 +507,7 @@ class _ClassScheduleEditorState extends State<ClassScheduleEditor> {
               style: TextButton.styleFrom(foregroundColor: AppTheme.maroon),
             ),
           ),
+          if (widget.askUnits && c.rows.isNotEmpty) _UnitsTotal(rows: c.rows),
         ],
       ],
     );
@@ -992,6 +1008,168 @@ class _MeetingRowCardState extends State<_MeetingRowCard> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Each subject's units, typed once per subject (a subject meeting on
+/// several days is several rows), with the term's total.
+class _SubjectUnits extends StatefulWidget {
+  final ClassScheduleController controller;
+  final bool enabled;
+
+  const _SubjectUnits({
+    super.key,
+    required this.controller,
+    required this.enabled,
+  });
+
+  @override
+  State<_SubjectUnits> createState() => _SubjectUnitsState();
+}
+
+class _SubjectUnitsState extends State<_SubjectUnits> {
+  final _boxes = <String, TextEditingController>{};
+
+  static String _key(String title) =>
+      title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  @override
+  void dispose() {
+    for (final box in _boxes.values) {
+      box.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.controller.rows;
+    final subjects = <String, String>{};
+    for (final row in rows) {
+      if (row.title.trim().isEmpty) continue;
+      subjects.putIfAbsent(_key(row.title), () => row.title.trim());
+    }
+    // A new file brings new subjects: drop the boxes of the old ones.
+    for (final gone in _boxes.keys.where((k) => !subjects.containsKey(k))
+        .toList()) {
+      _boxes.remove(gone)!.dispose();
+    }
+    TextEditingController box(String key) => _boxes.putIfAbsent(
+      key,
+      () => TextEditingController(
+        text: rows
+                .where((r) => _key(r.title) == key && r.units.trim().isNotEmpty)
+                .firstOrNull
+                ?.units
+                .trim() ??
+            '',
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.slate200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'UNITS PER SUBJECT',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.slate500,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Type each subject\'s units as on your schedule or '
+            'registration form.',
+            style: TextStyle(fontSize: 12, color: AppTheme.slate600),
+          ),
+          for (final MapEntry(key: key, value: title) in subjects.entries)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.slate800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 90,
+                    child: TextField(
+                      key: ValueKey('units-$key'),
+                      controller: box(key),
+                      enabled: widget.enabled,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                      decoration: const InputDecoration(
+                        labelText: 'Units',
+                        isDense: true,
+                      ),
+                      onChanged: (value) {
+                        for (final row in rows) {
+                          if (_key(row.title) == key) row.units = value.trim();
+                        }
+                        widget.controller.changed();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          _UnitsTotal(rows: rows),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Total: 18 units this term", red past [maxApplicationUnits].
+class _UnitsTotal extends StatelessWidget {
+  final List<ClassMeetingRow> rows;
+
+  const _UnitsTotal({required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final units = classRowUnits(rows);
+    final over = units.total > maxApplicationUnits;
+    final pending = units.missing.length + units.invalid.length;
+    final text = over
+        ? 'Total: ${unitsLabel(units.total)} units this term. More than '
+              '$maxApplicationUnits, so you can\'t apply.'
+        : pending > 0
+        ? 'Total so far: ${unitsLabel(units.total)} units ($pending '
+              '${pending == 1 ? 'subject' : 'subjects'} still to fill in). '
+              'At most $maxApplicationUnits units may apply.'
+        : 'Total: ${unitsLabel(units.total)} units this term (at most '
+              '$maxApplicationUnits may apply).';
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: over ? AppTheme.red500 : AppTheme.slate700,
+        ),
       ),
     );
   }

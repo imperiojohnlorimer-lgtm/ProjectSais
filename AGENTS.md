@@ -116,6 +116,12 @@ Students apply **to be a Student Assistant**, never to an office.
    unverified Student IDs" free the ID at once (`releaseStudentIdOf`, only
    while it still names that account); the Admin/Head roster sync frees any
    a deleted account still holds. A deleted account clashes with nobody.
+   **At most 15 units this term may apply** (school rule): the Apply form
+   asks each subject's units once (`ClassScheduleEditor(askUnits: true)`),
+   adds them per distinct subject (`classRowUnits`), refuses more than
+   `maxApplicationUnits` (`applicationUnitsProblem`), and fills the
+   Application Form's "Remaining Units Including This Term" from that total
+   (read-only, linked). The Head's card shows the total. App-only.
 5. The **interview and assessment form** decides it: Highly Recommended or
    Recommended → `Approved`; With Reservations or Not Recommended →
    `Waitlisted` (the Head can still "Approve Anyway"). Approved makes them

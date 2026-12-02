@@ -588,3 +588,86 @@ String classLabel(RecurringScheduleRule rule) =>
     '${rule.label.trim().isEmpty ? 'Class' : rule.label.trim()}, '
     '${RecurringScheduleRule.formatTime(rule.startTime)}–'
     '${RecurringScheduleRule.formatTime(rule.endTime)}';
+
+// ─── Units this term ─────────────────────────────────────
+//
+// A student carrying more than [maxApplicationUnits] units this term can't
+// apply to be a Student Assistant (the school's rule). A subject meeting on
+// several days is several rows with the same title: it counts once.
+
+/// The most units a student may carry this term and still apply.
+const maxApplicationUnits = 15;
+
+/// [raw] as a subject's units (0.5 to 12), or null.
+double? parseUnits(String raw) {
+  final value = double.tryParse(raw.trim());
+  return value != null && value >= 0.5 && value <= 12 ? value : null;
+}
+
+/// "18", or "16.5".
+String unitsLabel(double units) => units == units.roundToDouble()
+    ? units.toInt().toString()
+    : units.toStringAsFixed(1);
+
+/// The units of each distinct subject in [items] (by title, case and
+/// spacing ignored; the first of its rows with a number counts), added up,
+/// with the subjects that have none ([missing]) or something that isn't a
+/// number from 0.5 to 12 ([invalid]).
+({double total, List<String> missing, List<String> invalid}) _unitsOf(
+  Iterable<({String title, String units})> items,
+) {
+  final titles = <String, String>{};
+  final units = <String, double>{};
+  final typed = <String>{};
+  for (final item in items) {
+    final title = item.title.trim();
+    if (title.isEmpty) continue;
+    final key = title.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    titles.putIfAbsent(key, () => title);
+    if (item.units.trim().isNotEmpty) typed.add(key);
+    final value = parseUnits(item.units);
+    if (value != null) units.putIfAbsent(key, () => value);
+  }
+  var total = 0.0;
+  final missing = <String>[];
+  final invalid = <String>[];
+  for (final MapEntry(key: key, value: title) in titles.entries) {
+    final value = units[key];
+    if (value != null) {
+      total += value;
+    } else if (typed.contains(key)) {
+      invalid.add(title);
+    } else {
+      missing.add(title);
+    }
+  }
+  return (total: total, missing: missing, invalid: invalid);
+}
+
+/// [_unitsOf] for the rows of the schedule editor.
+({double total, List<String> missing, List<String> invalid}) classRowUnits(
+  List<ClassMeetingRow> rows,
+) => _unitsOf(rows.map((r) => (title: r.title, units: r.units)));
+
+/// [_unitsOf] for subjects already saved (an application's schedule).
+({double total, List<String> missing, List<String> invalid}) classRuleUnits(
+  List<RecurringScheduleRule> subjects,
+) => _unitsOf(subjects.map((r) => (title: r.label, units: r.units)));
+
+/// Why the schedule's units stop an application, or null when they don't.
+String? applicationUnitsProblem(List<ClassMeetingRow> rows) {
+  final units = classRowUnits(rows);
+  if (units.missing.isNotEmpty) {
+    return 'Add the units for ${units.missing.first} on your class schedule.';
+  }
+  if (units.invalid.isNotEmpty) {
+    return 'The units for ${units.invalid.first} must be a number from 0.5 '
+        'to 12.';
+  }
+  if (units.total > maxApplicationUnits) {
+    return 'Your class schedule adds up to ${unitsLabel(units.total)} units '
+        'this term. Students carrying more than $maxApplicationUnits units '
+        "can't apply.";
+  }
+  return null;
+}

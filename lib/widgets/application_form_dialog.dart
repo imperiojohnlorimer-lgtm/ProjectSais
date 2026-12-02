@@ -30,6 +30,8 @@ Future<ApplicationFormDraft?> showApplicationFormDialog(
   required String academicYear,
   required String semester,
   String? studentNumber,
+  bool unitsFromSchedule = false,
+  String? scheduleUnits,
   ApplicationFormData? initialData,
   Uint8List? initialPhotoBytes,
   String? initialPhotoExt,
@@ -41,6 +43,8 @@ Future<ApplicationFormDraft?> showApplicationFormDialog(
     academicYear: academicYear,
     semester: semester,
     studentNumber: studentNumber,
+    unitsFromSchedule: unitsFromSchedule,
+    scheduleUnits: scheduleUnits,
     initialData: initialData,
     initialPhotoBytes: initialPhotoBytes,
     initialPhotoExt: initialPhotoExt,
@@ -52,6 +56,12 @@ class ApplicationFormDialog extends StatefulWidget {
   final String academicYear;
   final String semester;
   final String? studentNumber;
+
+  /// Whether the units box is linked to the class schedule (the Apply
+  /// form): filled with [scheduleUnits] (null until every subject has its
+  /// units) and not typed here.
+  final bool unitsFromSchedule;
+  final String? scheduleUnits;
   final ApplicationFormData? initialData;
   final Uint8List? initialPhotoBytes;
   final String? initialPhotoExt;
@@ -62,6 +72,8 @@ class ApplicationFormDialog extends StatefulWidget {
     required this.academicYear,
     required this.semester,
     this.studentNumber,
+    this.unitsFromSchedule = false,
+    this.scheduleUnits,
     this.initialData,
     this.initialPhotoBytes,
     this.initialPhotoExt,
@@ -213,7 +225,9 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
       text: init?.existingScholarships ?? '',
     );
     _remainingUnitsCtrl = TextEditingController(
-      text: init?.remainingUnits ?? '',
+      text: widget.unitsFromSchedule
+          ? widget.scheduleUnits ?? ''
+          : init?.remainingUnits ?? '',
     );
     _remainingTermsCtrl = TextEditingController(
       text: init?.remainingTerms ?? '',
@@ -522,7 +536,11 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
 
   void _save() {
     final data = _buildFormData();
-    final problems = data.problems();
+    // Linked to the class schedule: the Apply form checks those units.
+    final problems = [
+      for (final p in data.problems())
+        if (!widget.unitsFromSchedule || !p.contains('remaining units')) p,
+    ];
     if (problems.isNotEmpty) {
       setState(() => _error = problems.first);
       return;
@@ -628,16 +646,27 @@ class _ApplicationFormDialogState extends State<ApplicationFormDialog> {
                     const SizedBox(height: 12),
                     _responsivePair(
                       narrow,
-                      _field(
-                        'Remaining Units Including This Term *',
-                        _remainingUnitsCtrl,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(3),
-                        ],
-                        hint: 'e.g. 24',
-                      ),
+                      widget.unitsFromSchedule
+                          ? _field(
+                              'Remaining Units Including This Term *',
+                              _remainingUnitsCtrl,
+                              readOnly: true,
+                              hint: 'Add the units on your class schedule',
+                              helperText: widget.scheduleUnits == null
+                                  ? 'Add each subject\'s units on your class '
+                                        'schedule first.'
+                                  : 'From your class schedule.',
+                            )
+                          : _field(
+                              'Remaining Units Including This Term *',
+                              _remainingUnitsCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(3),
+                              ],
+                              hint: 'e.g. 24',
+                            ),
                       _field(
                         'Remaining Terms to Graduate *',
                         _remainingTermsCtrl,

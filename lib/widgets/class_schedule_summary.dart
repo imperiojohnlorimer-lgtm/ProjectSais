@@ -32,7 +32,8 @@ class ClassScheduleSummary extends StatelessWidget {
           ({String title, String units, List<RecurringScheduleRule> meetings})
         >{};
     for (final s in subjects) {
-      final key = s.label.trim().toLowerCase();
+      // As the units are counted (class_schedule.dart).
+      final key = s.label.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
       final group = groups.putIfAbsent(
         key,
         () => (title: s.label.trim(), units: s.units, meetings: []),

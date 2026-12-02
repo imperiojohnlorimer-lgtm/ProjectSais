@@ -1423,6 +1423,27 @@ class _ClassScheduleSectionState extends State<_ClassScheduleSection> {
           'schedule on the Calendar and in the DTR.',
           style: const TextStyle(fontSize: 12, color: AppTheme.slate600),
         ),
+        if (classRuleUnits(schedule.subjects) case final units
+            when units.total > 0) ...[
+          const SizedBox(height: 4),
+          Text(
+            units.total > maxApplicationUnits
+                ? '${unitsLabel(units.total)} units this term: more than '
+                      '$maxApplicationUnits, the most that may apply.'
+                : units.missing.isEmpty && units.invalid.isEmpty
+                ? '${unitsLabel(units.total)} units this term.'
+                : '${unitsLabel(units.total)} units this term, not counting '
+                      '${units.missing.length + units.invalid.length} '
+                      'subject(s) sent without units.',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: units.total > maxApplicationUnits
+                  ? AppTheme.red500
+                  : AppTheme.slate700,
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
