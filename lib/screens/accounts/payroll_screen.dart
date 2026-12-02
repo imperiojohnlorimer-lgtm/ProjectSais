@@ -338,7 +338,8 @@ class _PayrollScreenState extends State<PayrollScreen> {
           'This will release payout to $who for $_periodLabel, totaling '
           '${_peso(total)}, and notify each of them. '
           '${filters != null && left > 0 ? '$left other approved Student Assistant(s) are not included and stay Approved. ' : ''}'
-          'This cannot be undone.',
+          'You can undo the release until the end of today (the students are '
+          'told it was taken back); after today it can\'t be undone.',
       confirmLabel: 'Release',
       confirmColor: AppTheme.emerald500,
     );
