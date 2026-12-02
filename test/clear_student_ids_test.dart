@@ -11,9 +11,24 @@ import 'support/account_writes.dart';
 
 /// The Admin clears Student IDs the Head never checked: the dialog lists
 /// them all ticked, and only the ticked ones are cleared.
-class _Store extends FirestoreService with AccountWrites {}
+class _Store extends FirestoreService with AccountWrites {
+  /// Runs while the save is under way, as a live roster delivering the
+  /// cleared profiles before the save returns.
+  void Function()? duringClear;
 
-final _admin = User(id: 'a1', name: 'Ada Admin', email: 'a@x.ph', role: 'Admin');
+  @override
+  Future<void> clearStudentIds(List<String> uids) async {
+    await super.clearStudentIds(uids);
+    duringClear?.call();
+  }
+}
+
+final _admin = User(
+  id: 'a1',
+  name: 'Ada Admin',
+  email: 'a@x.ph',
+  role: 'Admin',
+);
 final _checked = User(
   id: 's1',
   name: 'Carla Checked',
@@ -56,19 +71,36 @@ void main() {
     expect(state.unverifiedStudentIdAccounts.map((u) => u.id), ['s3', 's2']);
   });
 
-  test('clears only the accounts asked for that are still unverified', () async {
-    final store = _Store();
-    final state = _state(store);
-    final problem = await state.clearUnverifiedStudentIds(['s2', 's1', 's4']);
-    expect(problem, isNull);
-    expect(store.clearedStudentIds, ['s2']);
-    // Freed at once, so the ID can be used again straight away.
-    expect(store.releasedStudentIds, [(key: '23B0002', holder: 's2')]);
-    final ben = state.users.firstWhere((u) => u.id == 's2');
-    expect(ben.studentId, isNull);
-    expect(state.users.firstWhere((u) => u.id == 's1').studentId, '23B0001');
-    expect(state.unverifiedStudentIdAccounts.map((u) => u.id), ['s3']);
-  });
+  test(
+    'clears only the accounts asked for that are still unverified',
+    () async {
+      final store = _Store();
+      final state = _state(store);
+      final problem = await state.clearUnverifiedStudentIds(['s2', 's1', 's4']);
+      expect(problem, isNull);
+      expect(store.clearedStudentIds, ['s2']);
+      // Freed at once, so the ID can be used again straight away.
+      expect(store.releasedStudentIds, [(key: '23B0002', holder: 's2')]);
+      final ben = state.users.firstWhere((u) => u.id == 's2');
+      expect(ben.studentId, isNull);
+      expect(state.users.firstWhere((u) => u.id == 's1').studentId, '23B0001');
+      expect(state.unverifiedStudentIdAccounts.map((u) => u.id), ['s3']);
+    },
+  );
+
+  test(
+    'frees the IDs even when the roster updates before the save returns',
+    () async {
+      final store = _Store();
+      final state = _state(store);
+      store.duringClear = () => state.users = [
+        for (final u in state.users)
+          u.id == 's2' ? u.copyWith(clearStudentId: true) : u,
+      ];
+      await state.clearUnverifiedStudentIds(['s2']);
+      expect(store.releasedStudentIds, [(key: '23B0002', holder: 's2')]);
+    },
+  );
 
   test('a refused save changes nothing and says so', () async {
     final store = _Store()..failAccountWrites = true;

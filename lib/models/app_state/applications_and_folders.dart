@@ -295,6 +295,14 @@ extension AppStateApplicationsAndFolders on AppState {
         if (wanted.contains(u.id)) u.id,
     ];
     if (ids.isEmpty) return null;
+    // Taken before the save: a live roster may deliver the cleared profiles
+    // before it returns, and they'd no longer be listed.
+    final reserved = [
+      for (final u in unverifiedStudentIdAccounts)
+        if (wanted.contains(u.id))
+          if (AppState.studentIdKey(u.studentId) case final key?)
+            (holder: u.id, key: key),
+    ];
     try {
       _firestoreService ??= FirestoreService();
       await _firestoreService!.clearStudentIds(ids);
@@ -303,14 +311,11 @@ extension AppStateApplicationsAndFolders on AppState {
     }
     // Free their reservations now, so the ID can be used straight away
     // (the roster sync would only catch up later).
-    for (final u in unverifiedStudentIdAccounts) {
-      if (!ids.contains(u.id)) continue;
-      final key = AppState.studentIdKey(u.studentId);
-      if (key == null) continue;
+    for (final r in reserved) {
       try {
-        await _firestoreService!.releaseStudentIdOf(key, u.id);
+        await _firestoreService!.releaseStudentIdOf(r.key, r.holder);
       } catch (error) {
-        debugPrint('Failed to free Student ID $key: $error');
+        debugPrint('Failed to free Student ID ${r.key}: $error');
       }
     }
     final cleared = ids.toSet();
