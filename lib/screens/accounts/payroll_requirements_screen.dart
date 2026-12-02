@@ -904,7 +904,7 @@ class _StudentCardState extends State<_StudentCard> {
   }
 
   Future<void> _leaveOut() async {
-    final reason = await _askForNote(
+    final reason = await askForPayrollNote(
       context,
       title: 'Leave Out of This Payroll',
       intro:
@@ -1387,17 +1387,18 @@ class _RequirementTileState extends State<_RequirementTile> {
   }
 
   Future<void> _return() async {
-    final note = await _askForNote(
+    final isDtr = r.kind == PayrollRequirementKind.dtr;
+    final student = widget.row.studentName;
+    final note = await askForPayrollNote(
       context,
       title: 'Return ${r.label}',
       intro:
           'Only this requirement goes back; the others stay as they are. '
-          '${widget.row.studentName} and their supervisor are told what to '
-          'correct.',
+          '${isDtr ? 'The supervisor is asked to correct it and send it again; $student is told too.' : '$student is asked to upload a corrected copy from their dashboard.'}',
       label: 'What needs correcting',
-      hint: r.kind == PayrollRequirementKind.dtr
+      hint: isDtr
           ? 'e.g. Sep 12 is missing its time-out; no supervisor signature'
-          : 'e.g. The contract isn\'t signed by the student',
+          : 'e.g. The Certificate of Registration is from last semester',
       confirmLabel: 'Return',
     );
     if (note == null || !mounted) return;
@@ -1407,12 +1408,18 @@ class _RequirementTileState extends State<_RequirementTile> {
     if (saved && mounted) {
       AppSnackBar.show(
         context,
-        'Returned ${r.label}. ${widget.row.studentName} and their '
-        'supervisor were told.',
+        isDtr
+            ? 'Returned ${r.label}. The supervisor and $student were told.'
+            : 'Returned ${r.label}. $student was asked for a corrected copy.',
         type: SnackType.success,
       );
     }
   }
+
+  /// Made by the Head (Endorsement Letter, Contract): remade, not returned.
+  bool get _headMakesIt =>
+      r.kind == PayrollRequirementKind.endorsement ||
+      r.kind == PayrollRequirementKind.contract;
 
   ButtonStyle _style(
     Color background,
@@ -1478,8 +1485,11 @@ class _RequirementTileState extends State<_RequirementTile> {
             ? _style(Colors.white, _green, border: AppTheme.slate200)
             : _style(_green, Colors.white),
       ),
-      // Nothing on file means nothing to send back.
-      if (r.files.isNotEmpty && (!r.isReturned || r.isResent))
+      // Nothing on file means nothing to send back; the Head's own
+      // documents are made again instead.
+      if (!_headMakesIt &&
+          r.files.isNotEmpty &&
+          (!r.isReturned || r.isResent))
         OutlinedButton.icon(
           onPressed: _saving ? null : _return,
           icon: const Icon(Icons.reply_rounded),
@@ -1527,6 +1537,17 @@ class _RequirementTileState extends State<_RequirementTile> {
             color: AppTheme.slate500,
           ),
         ),
+        if (_headMakesIt && !r.isChecked) ...[
+          const SizedBox(height: 4),
+          Text(
+            r.kind == PayrollRequirementKind.contract
+                ? 'Something wrong? Make a new one on Applications (Rehiring '
+                      'for a rehired student), then check it.'
+                : 'Something wrong? Make a new one on Applications, then '
+                      'check it.',
+            style: const TextStyle(fontSize: 11.5, color: AppTheme.slate500),
+          ),
+        ],
         if (r.isReturned && !r.isResent && (mark?.note ?? '').isNotEmpty)
           _Callout(
             icon: Icons.chat_bubble_outline_rounded,
@@ -1704,7 +1725,7 @@ class _FileChip extends StatelessWidget {
 
 /// Asks for a required note (a reason to return or leave out). Returns
 /// null if cancelled.
-Future<String?> _askForNote(
+Future<String?> askForPayrollNote(
   BuildContext context, {
   required String title,
   required String intro,

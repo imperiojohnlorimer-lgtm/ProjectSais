@@ -2303,6 +2303,15 @@ class FirestoreService {
           },
   );
 
+  /// Saves a Student Assistant's corrected copy of a returned payroll
+  /// requirement under [id] (`<uid>_<ms>`), stamped with the server's
+  /// time. The rules accept it only while that requirement is returned.
+  Future<void> addPayrollCorrection(String id, Map<String, dynamic> data) =>
+      _db.collection('payrollCorrections').doc(id).set({
+        ...data,
+        'uploadedAt': FieldValue.serverTimestamp(),
+      });
+
   CollectionReference get _screeningRecords =>
       _db.collection('screeningRecords');
 

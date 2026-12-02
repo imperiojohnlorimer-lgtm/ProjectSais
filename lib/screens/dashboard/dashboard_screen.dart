@@ -12,6 +12,10 @@ import '../../tour/tour_targets.dart';
 import '../../widgets/dashboard_widgets.dart';
 import '../../widgets/next_term_card.dart';
 import '../../widgets/shared_widgets.dart';
+import '../../services/supabase_storage_service.dart';
+import '../../theme/app_snackbar.dart';
+import '../../utils/file_names.dart';
+import 'package:file_picker/file_picker.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -651,6 +655,20 @@ class _MyPayItemRow extends StatelessWidget {
                 'Reason: ${item.note}',
                 style: const TextStyle(fontSize: 12, color: AppTheme.red500),
               ),
+            ),
+          if (item.studentSends && item.isReturned)
+            Padding(
+              padding: const EdgeInsets.only(left: 24, top: 6),
+              child: item.sentCorrection
+                  ? const Text(
+                      'Corrected copy sent: waiting for the Head.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.blue500,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : const _SendCorrectionButton(),
             ),
         ],
       ),
@@ -2843,4 +2861,87 @@ class _AttendanceTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Sends a corrected copy of the application requirements the Head
+/// returned: picks a file, uploads it to the student's own folder, and
+/// tells the Head (AppState.sendPayrollCorrection).
+class _SendCorrectionButton extends StatefulWidget {
+  const _SendCorrectionButton();
+
+  @override
+  State<_SendCorrectionButton> createState() => _SendCorrectionButtonState();
+}
+
+class _SendCorrectionButtonState extends State<_SendCorrectionButton> {
+  bool _sending = false;
+
+  Future<void> _send() async {
+    final state = context.read<AppState>();
+    final messenger = ScaffoldMessenger.of(context);
+    FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'docx', 'doc', 'jpg', 'jpeg', 'png'],
+        withData: true,
+      );
+    } catch (_) {
+      picked = null;
+    }
+    final file = picked == null || picked.files.isEmpty
+        ? null
+        : picked.files.single;
+    final bytes = file?.bytes;
+    if (file == null || bytes == null || bytes.isEmpty) return;
+    setState(() => _sending = true);
+    try {
+      final uid = state.currentUser?.id ?? 'user';
+      final path = payrollCorrectionPath(uid, file.name);
+      await SupabaseStorageService.instance.uploadDocument(
+        bytes: bytes,
+        path: path,
+        contentType: SupabaseStorageService.contentTypeForExtension(
+          (file.extension ?? '').toLowerCase(),
+        ),
+      );
+      final problem = await state.sendPayrollCorrection(
+        fileName: file.name,
+        storagePath: path,
+      );
+      AppSnackBar.showWithMessenger(
+        messenger,
+        problem ?? 'Sent. The Head will check your corrected copy.',
+        type: problem == null ? SnackType.success : SnackType.error,
+      );
+    } catch (e) {
+      AppSnackBar.showWithMessenger(
+        messenger,
+        e is FormatException
+            ? e.message
+            : 'Could not send the file. Check your connection and try again.',
+        type: SnackType.error,
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    onPressed: _sending ? null : _send,
+    icon: _sending
+        ? const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.upload_file_outlined, size: 16),
+    label: Text(_sending ? 'Sending…' : 'Upload corrected copy'),
+    style: OutlinedButton.styleFrom(
+      foregroundColor: AppTheme.maroon,
+      side: const BorderSide(color: AppTheme.maroon200),
+      visualDensity: VisualDensity.compact,
+    ),
+  );
 }

@@ -16,6 +16,18 @@ String officePicturePath(
     'announcements/$uid/${(now ?? DateTime.now()).millisecondsSinceEpoch}/'
     '${randomObjectName(originalName, random: random)}';
 
+/// Where a Student Assistant's corrected copy of returned application
+/// requirements is stored: their own `applications/uid/digits/name` folder,
+/// the shape both the upload check and the payrollCorrections rule take.
+String payrollCorrectionPath(
+  String uid,
+  String originalName, {
+  DateTime? now,
+  Random? random,
+}) =>
+    'applications/$uid/${(now ?? DateTime.now()).millisecondsSinceEpoch}/'
+    '${randomObjectName(originalName, random: random)}';
+
 /// The name a file is stored under: random letters and digits, plus the
 /// file's own extension ("x7k2q9m4t1b8w3zc.pdf"). The person's own file name
 /// ("Juan-Dela-Cruz-contract.pdf") stays on their record for display and is

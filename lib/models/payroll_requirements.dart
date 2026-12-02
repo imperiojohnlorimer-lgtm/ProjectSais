@@ -211,3 +211,59 @@ class PayrollRequirement {
     return 'Not checked';
   }
 }
+
+/// A corrected copy of a payroll requirement the Head returned, sent by the
+/// Student Assistant (`payrollCorrections/{uid}_{ms}`). Only the
+/// application requirements are sent this way: the student holds those
+/// files; DTRs come from the supervisor, and the Head makes the Endorsement
+/// Letter and the Contract.
+class PayrollCorrection {
+  final String id;
+  final String studentId;
+  final String studentName;
+
+  /// The requirement it corrects ([PayrollRequirement.requirementsKey]).
+  final String key;
+  final String fileName;
+  final String storagePath;
+
+  /// When it was sent (the server's time), or null until it's saved.
+  final DateTime? uploadedAt;
+
+  const PayrollCorrection({
+    required this.id,
+    required this.studentId,
+    required this.studentName,
+    required this.key,
+    required this.fileName,
+    required this.storagePath,
+    this.uploadedAt,
+  });
+
+  factory PayrollCorrection.fromJson(Map<String, dynamic> json) {
+    final raw = json['uploadedAt'];
+    DateTime? at;
+    if (raw is DateTime) {
+      at = raw;
+    } else if (raw is String) {
+      at = DateTime.tryParse(raw);
+    } else if (raw != null) {
+      try {
+        at = (raw as dynamic).toDate() as DateTime;
+      } catch (_) {}
+    }
+    return PayrollCorrection(
+      id: (json['id'] ?? '').toString(),
+      studentId: json['studentId']?.toString() ?? '',
+      studentName: json['studentName']?.toString() ?? '',
+      key: json['key']?.toString() ?? '',
+      fileName: json['fileName']?.toString() ?? '',
+      storagePath: json['storagePath']?.toString() ?? '',
+      uploadedAt: at,
+    );
+  }
+
+  /// The order they were sent in: the id ends in the time it was made
+  /// (`<uid>_<ms>`), which a copy not yet saved also has.
+  int get sentMs => int.tryParse(id.split('_').last) ?? 0;
+}

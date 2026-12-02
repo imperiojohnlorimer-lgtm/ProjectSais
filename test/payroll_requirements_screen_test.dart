@@ -9,6 +9,13 @@ import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
 
 class _FakeFirestore extends FirestoreService {
+  /// Forwards marked seen (a DTR checked or returned marks its copies).
+  final seenForwards = <String, bool>{};
+
+  @override
+  Future<void> setHeadForwardReviewed(String id, bool reviewed) async =>
+      seenForwards[id] = reviewed;
+
   final items = <String, PayrollCheckMark?>{};
   final notifications = <Map<String, dynamic>>[];
 

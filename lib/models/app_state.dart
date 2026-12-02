@@ -516,6 +516,11 @@ class AppState extends ChangeNotifier {
   /// The Head's check of each Student Assistant's payroll requirements
   /// (Head and Admin).
   List<PayrollCheck> payrollChecks = [];
+
+  /// Corrected copies of returned application requirements, sent by
+  /// Student Assistants: every one for the Head, their own for a Student
+  /// Assistant.
+  List<PayrollCorrection> payrollCorrections = [];
   List<Announcement> announcements = [];
   List<Application> applications = [];
   List<ScreeningRecord> screeningRecords = [];
@@ -1159,6 +1164,15 @@ class AppState extends ChangeNotifier {
         (list) => payrollChecks = list.map(PayrollCheck.fromJson).toList(),
       );
     }
+    if (isHead || isAdmin) {
+      listen(
+        'Payroll corrections',
+        fs.collectionStream('payrollCorrections'),
+        (list) => payrollCorrections = list
+            .map(PayrollCorrection.fromJson)
+            .toList(),
+      );
+    }
 
     // A Student Assistant reads only their own pay: the payouts made to
     // them and the Head's check of their requirements (firestore.rules), and
@@ -1180,6 +1194,13 @@ class AppState extends ChangeNotifier {
             .docStream('payrollChecks', user.id)
             .map((doc) => [if (doc != null) doc]),
         (list) => payrollChecks = list.map(PayrollCheck.fromJson).toList(),
+      );
+      listen(
+        'My payroll corrections',
+        fs.whereStream('payrollCorrections', 'studentId', user.id),
+        (list) => payrollCorrections = list
+            .map(PayrollCorrection.fromJson)
+            .toList(),
       );
     }
 
@@ -2326,6 +2347,7 @@ class AppState extends ChangeNotifier {
     payrollRecordsLoaded = false;
     payrollSheets = [];
     payrollChecks = [];
+    payrollCorrections = [];
     applications = [];
     screeningRecords = [];
     notifications = [];
@@ -5548,6 +5570,10 @@ class AppState extends ChangeNotifier {
       ('attendance', 'Student Assistant') => 'attendance',
       // A returned or missing DTR is sent again from there.
       ('payroll_requirement', 'Supervisor') => 'dtr_accomplishment_report',
+      // A corrected copy came in: the Head's Payroll Requirements.
+      ('payroll_requirement', 'Head') => 'payroll_requirements',
+      // Something returned or needed: My Pay on the dashboard.
+      ('payroll_requirement', 'Student Assistant') => 'dashboard',
       // "Payroll ready to approve": the Admin's Payroll page.
       ('payroll', 'Admin') => 'payroll',
       // A student's answer about continuing next term: the Rehiring page.
@@ -6852,23 +6878,30 @@ class AppState extends ChangeNotifier {
 
   /// Head marks a forwarded item as reviewed/unreviewed on the "Sent to
   /// Head" screen.
-  Future<void> setHeadForwardReviewed(String id, bool reviewed) async {
+  /// Marks a forward seen (or not). With [notify], the supervisor who sent
+  /// it is told; a DTR checked or returned for payroll marks its copies
+  /// itself, without this notice (it sends its own).
+  Future<void> setHeadForwardReviewed(
+    String id,
+    bool reviewed, {
+    bool notify = true,
+  }) async {
     _firestoreService ??= FirestoreService();
     try {
       await _firestoreService!.setHeadForwardReviewed(id, reviewed);
       headForwards = headForwards
           .map((f) => f.id == id ? f.copyWith(reviewed: reviewed) : f)
           .toList();
-      if (reviewed) {
+      if (reviewed && notify) {
         final forward = headForwards.where((f) => f.id == id).firstOrNull;
         if (forward != null && forward.sentById != null) {
           _addNotification(
             AppNotification(
               id: 'n_${DateTime.now().millisecondsSinceEpoch}_${forward.sentById}',
               userId: forward.sentById!,
-              title: 'Item Reviewed',
+              title: 'Item Seen',
               message:
-                  'The Head reviewed "${forward.title}" for ${forward.studentName}.',
+                  'The Head has seen "${forward.title}" for ${forward.studentName}.',
               type: 'head_forward',
               createdAt: _formattedToday(),
             ),

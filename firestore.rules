@@ -1005,6 +1005,12 @@ service cloud.firestore {
                 && isHeadAccount(request.resource.data.userId)
               )
               || (
+                // A corrected copy of a returned payroll requirement.
+                request.resource.data.type == 'payroll_requirement'
+                && isStudentAssistant()
+                && isHeadAccount(request.resource.data.userId)
+              )
+              || (
                 request.resource.data.type == 'report'
                 && isStudentAssistant()
                 && isStaffAccount(request.resource.data.userId)
@@ -1204,6 +1210,43 @@ service cloud.firestore {
     // The Admin's editable copy of the printed Hourly Wage Payroll.
     match /payrollSheets/{id} {
       allow read, write: if isAdmin();
+    }
+
+    // A Student Assistant's corrected copy of their application
+    // requirements, sent while the Head has them returned
+    // (payrollChecks/{uid}.items.requirements). The file is in their own
+    // applications/<uid>/ folder; the Head reads it. Nobody edits one.
+    match /payrollCorrections/{id} {
+      allow read: if isHead() || isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid);
+
+      allow create: if isStudentAssistant()
+        && id.matches(request.auth.uid + '_[0-9]+')
+        && request.resource.data.keys().hasOnly(
+          ['studentId', 'studentName', 'key', 'fileName', 'storagePath',
+           'uploadedAt']
+        )
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.key == 'requirements'
+        && request.resource.data.uploadedAt == request.time
+        && request.resource.data.fileName is string
+        && request.resource.data.fileName.size() > 0
+        && request.resource.data.fileName.size() <= 200
+        && request.resource.data.storagePath is string
+        && request.resource.data.storagePath.matches(
+          'applications/' + request.auth.uid + '/[^/]+/[^/]+'
+        )
+        && requirementsReturned(request.auth.uid);
+
+      allow update: if false;
+      allow delete: if isHead();
+
+      function requirementsReturned(uid) {
+        let check = /databases/$(database)/documents/payrollChecks/$(uid);
+        return exists(check)
+          && get(check).data.get('items', {}).get('requirements', {})
+            .get('status', '') == 'Returned';
+      }
     }
 
     // The Head's check of each Student Assistant's payroll requirements,

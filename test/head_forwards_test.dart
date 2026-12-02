@@ -95,7 +95,7 @@ void main() {
     });
   });
 
-  testWidgets('a forwarded item can be marked reviewed and back', (
+  testWidgets('a forwarded item can be marked seen and back', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1300, 900);
@@ -132,14 +132,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('View'), findsOneWidget);
-    await tester.tap(find.text('Mark as reviewed'));
+    await tester.tap(find.text('Mark as seen'));
     await tester.pumpAndSettle();
     expect(store.reviewed['f1'], isTrue);
-    expect(find.text('Reviewed'), findsWidgets);
+    expect(find.widgetWithText(OutlinedButton, 'Seen'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Reviewed'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Seen'));
     await tester.pumpAndSettle();
     expect(store.reviewed['f1'], isFalse);
-    expect(find.text('Mark as reviewed'), findsOneWidget);
+    expect(find.text('Mark as seen'), findsOneWidget);
   });
 }

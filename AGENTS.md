@@ -233,7 +233,15 @@ hours who weren't approved only get a warning. Release follows the
 filters and its dialog names them. When the Head's checks leave nobody not
 ready, each Admin gets "Payroll Ready to Approve" once per term
 (`_tellAdminsIfPayrollReady`, fixed id, quiet). Dates past the term show a
-warning. The Admin can undo an approval (`undoPayrollApproval`: deletes
+warning. A DTR is decided once: Check/Return on its Sent to Head card is
+the same payroll mark as on Payroll Requirements
+(`dtrRequirementsByForward` finds it by file ref), and checking/returning
+marks every copy seen (Undo unmarks). Return only where someone can fix
+it: DTR -> supervisor + student; application requirements -> the student,
+who sends a corrected copy from My Pay (`payrollCorrections`, rules: only
+while returned; newest copy is the requirement ref, so "New copy to
+check"); the Endorsement Letter and Contract have no Return (the Head
+remakes them). Reminders follow the same split. The Admin can undo an approval (`undoPayrollApproval`: deletes
 records still Approved, nobody told) and a release made **today**
 (`undoPayrollRelease`: back to Approved, student told). A Student
 Assistant reads only their own

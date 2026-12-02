@@ -5,6 +5,13 @@ import 'package:projectsais/services/firestore_service.dart';
 
 /// Records what the app saves.
 class _FakeFirestore extends FirestoreService {
+  /// Forwards marked seen (a DTR checked or returned marks its copies).
+  final seenForwards = <String, bool>{};
+
+  @override
+  Future<void> setHeadForwardReviewed(String id, bool reviewed) async =>
+      seenForwards[id] = reviewed;
+
   final notifications = <Map<String, dynamic>>[];
   final items = <String, PayrollCheckMark?>{};
   final exclusions = <String, PayrollExclusion?>{};

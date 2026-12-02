@@ -920,6 +920,52 @@ test('a Student Assistant reads their own payroll check, nobody else\'s', async 
   await assertFails(deleteDoc(doc(as('sa'), 'payrollChecks', 'sa')));
 });
 
+// ── a corrected copy of returned application requirements ──
+
+test('a Student Assistant sends a corrected copy only while it is returned', async () => {
+  const returned = (status) => ({
+    studentId: 'sa', studentName: 'Sia Assistant', exclusions: {},
+    items: { requirements: { status, by: 'Hana Head', at: '2026-12-03T00:00:00Z' } },
+  });
+  const copy = (over = {}) => ({
+    studentId: 'sa', studentName: 'Sia Assistant', key: 'requirements',
+    fileName: 'cor.pdf', storagePath: 'applications/sa/1765000000000/cor-abc.pdf',
+    uploadedAt: serverTimestamp(), ...over,
+  });
+  // Nothing returned yet: refused.
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_1'), copy()));
+  await assertSucceeds(setDoc(doc(as('head'), 'payrollChecks', 'sa'), returned('Checked')));
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_2'), copy()));
+
+  await assertSucceeds(setDoc(doc(as('head'), 'payrollChecks', 'sa'), returned('Returned')));
+  await assertSucceeds(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_3'), copy()));
+  await assertSucceeds(getDoc(doc(as('sa'), 'payrollCorrections', 'sa_3')));
+  await assertSucceeds(getDoc(doc(as('head'), 'payrollCorrections', 'sa_3')));
+  await assertFails(getDoc(doc(as('sup'), 'payrollCorrections', 'sa_3')));
+
+  // Not in someone else's name, folder or id; not another requirement; no extras.
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'stu_4'), copy()));
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_5'), copy({ studentId: 'stu' })));
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_6'),
+    copy({ storagePath: 'applications/stu/1765000000000/cor.pdf' })));
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_7'), copy({ key: 'endorsement' })));
+  await assertFails(setDoc(doc(as('sa'), 'payrollCorrections', 'sa_8'), copy({ extra: 1 })));
+  // A Student can't, and nobody edits one.
+  await assertFails(setDoc(doc(as('stu'), 'payrollCorrections', 'stu_9'),
+    copy({ studentId: 'stu', storagePath: 'applications/stu/1765000000000/cor.pdf' })));
+  await assertFails(updateDoc(doc(as('sa'), 'payrollCorrections', 'sa_3'), { fileName: 'x.pdf' }));
+});
+
+test('a Student Assistant tells the Heads, and only them, a copy was sent', async () => {
+  const note = (userId) => ({
+    userId, title: 'Corrected Copy Sent', message: 'Sia sent a corrected copy.',
+    type: 'payroll_requirement', isRead: false, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(setDoc(doc(as('sa'), 'notifications', 'n_pr_1'), note('head')));
+  await assertFails(setDoc(doc(as('sa'), 'notifications', 'n_pr_2'), note('sup')));
+  await assertFails(setDoc(doc(as('stu'), 'notifications', 'n_pr_3'), note('head')));
+});
+
 // ── a report cannot arrive looking reviewed ──
 
 test('a report is made Pending and unreviewed', async () => {

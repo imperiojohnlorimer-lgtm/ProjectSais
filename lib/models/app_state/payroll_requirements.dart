@@ -98,7 +98,78 @@ extension AppStatePayrollRequirements on AppState {
       requirement.key,
       _payrollMark(PayrollCheckMark.checked, requirement),
     );
+    if (requirement.kind == PayrollRequirementKind.dtr) {
+      await _markDtrCopiesSeen(requirement, true);
+      // The supervisor who sent it hears it's done.
+      final sender = headForwards
+          .where((f) => f.id == requirement.ref)
+          .firstOrNull
+          ?.sentById;
+      if (sender != null && sender.isNotEmpty) {
+        _notifyPayroll(
+          sender,
+          'DTR Checked',
+          'The Head checked ${row.studentName}\'s ${requirement.label} for '
+              'payroll.',
+        );
+      }
+    }
     _tellAdminsIfPayrollReady(row.periodLabel);
+  }
+
+  /// Every copy of a DTR sent to the Head (the requirement's files) marked
+  /// seen, or not, on Sent to Head: a DTR is decided once, there or on
+  /// Payroll Requirements.
+  Future<void> _markDtrCopiesSeen(
+    PayrollRequirement requirement,
+    bool seen,
+  ) async {
+    for (final file in requirement.files) {
+      final forward = headForwards.where((f) => f.id == file.ref).firstOrNull;
+      if (forward == null || forward.reviewed == seen) continue;
+      await setHeadForwardReviewed(forward.id, seen, notify: false);
+    }
+  }
+
+  /// Each DTR sent to the Head, by its id, with the payroll requirement it
+  /// is a copy of and that student's payroll row: found by the file (a
+  /// forward may name a roster id), over the term of the month it covers.
+  /// A forward with no requirement (no hours that month) isn't listed.
+  Map<String, ({PayrollRecord row, PayrollRequirement requirement})>
+  dtrRequirementsByForward() {
+    final terms = <String, ({DateTime start, DateTime end})>{};
+    for (final f in headForwards) {
+      final month = f.dtrMonth;
+      if (month == null) continue;
+      final (year, m) = month;
+      final (semester, ay) = m >= 8
+          ? ('1st Semester', '$year-${year + 1}')
+          : m <= 5
+          ? ('2nd Semester', '${year - 1}-$year')
+          : ('Summer', '${year - 1}-$year');
+      final start = RehireRecord.termStart(ay, semester);
+      final end = RehireRecord.termEnd(ay, semester);
+      if (start == null || end == null) continue;
+      terms[RehireRecord.termLabelFor(ay, semester)] = (start: start, end: end);
+    }
+    final found =
+        <String, ({PayrollRecord row, PayrollRequirement requirement})>{};
+    for (final MapEntry(key: label, value: dates) in terms.entries) {
+      final rows = buildPayrollPreview(
+        start: dates.start,
+        endInclusive: dates.end,
+        periodLabel: label,
+      );
+      for (final row in rows) {
+        for (final requirement in row.requirements) {
+          if (requirement.kind != PayrollRequirementKind.dtr) continue;
+          for (final file in requirement.files) {
+            found[file.ref] = (row: row, requirement: requirement);
+          }
+        }
+      }
+    }
+    return found;
   }
 
   /// Tells every Admin, once per term and after it ends, when the Head's
@@ -154,7 +225,12 @@ extension AppStatePayrollRequirements on AppState {
   Future<void> clearPayrollRequirement(
     PayrollRecord row,
     PayrollRequirement requirement,
-  ) => _savePayrollMark(row, requirement.key, null);
+  ) async {
+    await _savePayrollMark(row, requirement.key, null);
+    if (requirement.kind == PayrollRequirementKind.dtr) {
+      await _markDtrCopiesSeen(requirement, false);
+    }
+  }
 
   /// Head: sends [requirement] back with [note] — only this one, the rest
   /// stay checked. The student and their office's supervisors are told
@@ -164,6 +240,14 @@ extension AppStatePayrollRequirements on AppState {
     PayrollRequirement requirement,
     String note,
   ) async {
+    // The Head makes the Endorsement Letter and the Contract: nobody else
+    // can correct them, so they're remade, not returned.
+    if (requirement.kind == PayrollRequirementKind.endorsement ||
+        requirement.kind == PayrollRequirementKind.contract) {
+      throw StateError(
+        'Make a new ${requirement.label} on Applications instead.',
+      );
+    }
     final reason = note.trim();
     await _savePayrollMark(
       row,
@@ -172,6 +256,20 @@ extension AppStatePayrollRequirements on AppState {
     );
 
     final isDtr = requirement.kind == PayrollRequirementKind.dtr;
+    if (!isDtr) {
+      // The application requirements are the student's own files: only
+      // they can send a corrected copy (My Pay on their dashboard).
+      _notifyPayroll(
+        row.studentId,
+        'Payroll Requirement Returned',
+        'The Head returned your ${requirement.label} for the '
+            '${row.periodLabel} payroll: "$reason". Upload a corrected copy '
+            'from My Pay on your dashboard.',
+      );
+      _notify();
+      return;
+    }
+    await _markDtrCopiesSeen(requirement, true);
     final supervisors = _payrollSupervisorIds(row.studentId);
     if (isDtr) {
       final sender = headForwards
@@ -185,18 +283,69 @@ extension AppStatePayrollRequirements on AppState {
       'Payroll Requirement Returned',
       'The Head returned your ${requirement.label} for the '
           '${row.periodLabel} payroll: "$reason". '
-          '${isDtr ? 'Please check it with your supervisor.' : 'Please give the Head a corrected copy.'}',
+          'Please check it with your supervisor.',
     );
     for (final supervisorId in supervisors) {
       _notifyPayroll(
         supervisorId,
         'Payroll Requirement Returned',
         'The Head returned ${row.studentName}\'s ${requirement.label}: '
-            '"$reason".'
-            '${isDtr ? ' Please correct it and send it to the Head again.' : ''}',
+            '"$reason". Please correct it and send it to the Head again.',
       );
     }
     _notify();
+  }
+
+  /// Student Assistant: sends a corrected copy of their returned
+  /// application requirements ([fileName], already uploaded to
+  /// [storagePath] under their own `applications/<uid>/` folder). The Heads
+  /// are told. Returns why it couldn't, or null when sent.
+  Future<String?> sendPayrollCorrection({
+    required String fileName,
+    required String storagePath,
+  }) async {
+    final user = currentUser;
+    if (user == null || role != 'Student Assistant') {
+      return 'Only a Student Assistant can send this.';
+    }
+    final id = '${user.id}_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.addPayrollCorrection(id, {
+        'studentId': user.id,
+        'studentName': user.name,
+        'key': PayrollRequirement.requirementsKey,
+        'fileName': fileName,
+        'storagePath': storagePath,
+      });
+    } catch (error) {
+      debugPrint('Could not send the corrected copy: $error');
+      return error.toString().contains('permission-denied')
+          ? 'It can only be sent while the Head has it returned.'
+          : 'Could not send it. Check your connection and try again.';
+    }
+    payrollCorrections = [
+      ...payrollCorrections.where((c) => c.id != id),
+      PayrollCorrection(
+        id: id,
+        studentId: user.id,
+        studentName: user.name,
+        key: PayrollRequirement.requirementsKey,
+        fileName: fileName,
+        storagePath: storagePath,
+        uploadedAt: DateTime.now(),
+      ),
+    ];
+    for (final headId in await _headIds()) {
+      _notifyPayroll(
+        headId,
+        'Corrected Copy Sent',
+        '${user.name} sent a corrected copy of their application '
+            'requirements.',
+      );
+    }
+    _notify();
+    return null;
   }
 
   /// Head: leaves [row]'s student out of their term's payroll, which then
@@ -261,21 +410,37 @@ extension AppStatePayrollRequirements on AppState {
     var reminded = 0;
     for (final row in rows) {
       if (row.status != 'Incomplete') continue;
+      // Each is reminded only of what they can supply: the student their
+      // DTRs and application requirements, the supervisor the DTRs. The
+      // Endorsement Letter and Contract are the Head's to make.
       final needed = row.requirements.where((r) => r.needsAction).toList();
-      if (needed.isEmpty) continue;
-      final list = needed.map((r) => r.label).join(', ');
+      final forStudent = needed
+          .where(
+            (r) =>
+                r.kind == PayrollRequirementKind.dtr ||
+                r.kind == PayrollRequirementKind.requirements,
+          )
+          .toList();
+      final dtrs = needed
+          .where((r) => r.kind == PayrollRequirementKind.dtr)
+          .toList();
+      if (forStudent.isEmpty) continue;
+      final list = forStudent.map((r) => r.label).join(', ');
       _notifyPayroll(
         row.studentId,
         'Payroll Requirements Needed',
         'Still needed for the ${row.periodLabel} payroll: $list.',
       );
-      for (final supervisorId in _payrollSupervisorIds(row.studentId)) {
-        _notifyPayroll(
-          supervisorId,
-          'Payroll Requirements Needed',
-          'Still needed from ${row.studentName} for the ${row.periodLabel} '
-              'payroll: $list.',
-        );
+      if (dtrs.isNotEmpty) {
+        final dtrList = dtrs.map((r) => r.label).join(', ');
+        for (final supervisorId in _payrollSupervisorIds(row.studentId)) {
+          _notifyPayroll(
+            supervisorId,
+            'Payroll Requirements Needed',
+            'Still needed from ${row.studentName} for the '
+                '${row.periodLabel} payroll: $dtrList.',
+          );
+        }
       }
       reminded++;
     }

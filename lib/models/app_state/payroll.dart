@@ -304,19 +304,37 @@ extension AppStatePayroll on AppState {
       ];
     }
 
+    // Corrected copies the student sent after a return, newest first.
+    final corrections = [
+      for (final c in payrollCorrections)
+        if (c.key == PayrollRequirement.requirementsKey &&
+            ids.contains(c.studentId))
+          c,
+    ]..sort((a, b) => b.sentMs.compareTo(a.sentMs));
+
     return [
       requirement(
         PayrollRequirement.requirementsKey,
         PayrollRequirementKind.requirements,
         'Application requirements',
         [
+          for (final c in corrections)
+            PayrollRequirementFile(
+              ref: c.id,
+              name: 'Corrected copy',
+              detail: c.fileName,
+              storagePath: c.storagePath,
+              date: c.uploadedAt == null
+                  ? null
+                  : philippineToday(c.uploadedAt),
+            ),
           for (final doc in appDocs)
             if (!AppState._isContractFile(doc) && !AppState._isEndorsementFile(doc))
               appFile(doc, application!),
         ],
-        // The set as a whole: a corrected copy is handed to the Head, not
-        // sent through SAIS.
-        ref: application?.id,
+        // The set as a whole, or the newest corrected copy: one sent after
+        // a return is a new copy to check.
+        ref: corrections.firstOrNull?.id ?? application?.id,
       ),
       requirement(
         PayrollRequirement.endorsementKey,

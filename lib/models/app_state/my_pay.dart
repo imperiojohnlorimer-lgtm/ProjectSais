@@ -10,10 +10,27 @@ class MyPayItem {
   final String? status;
   final String? note;
 
-  const MyPayItem({required this.label, this.status, this.note});
+  /// Whether it's the application requirements, which the student fixes
+  /// themself by sending a corrected copy.
+  final bool studentSends;
+
+  /// A corrected copy was sent after the Head returned it, and the Head
+  /// hasn't decided on it yet.
+  final bool sentCorrection;
+
+  const MyPayItem({
+    required this.label,
+    this.status,
+    this.note,
+    this.studentSends = false,
+    this.sentCorrection = false,
+  });
 
   bool get isChecked => status == PayrollCheckMark.checked;
   bool get isReturned => status == PayrollCheckMark.returned;
+
+  /// Returned, theirs to fix, and nothing sent since: show the upload.
+  bool get canSendCorrection => studentSends && isReturned && !sentCorrection;
 }
 
 /// What a Student Assistant can see of their own pay: this month's verified
@@ -142,10 +159,25 @@ extension AppStateMyPay on AppState {
     MyPayItem item(String label, PayrollCheckMark? m) =>
         MyPayItem(label: label, status: m?.status, note: m?.note);
 
+    // The newest corrected copy they sent: "sent" while it's newer than
+    // what the Head returned (as the Head's "New copy to check").
+    final requirementsMark = mark(PayrollRequirement.requirementsKey);
+    final newestCorrection = ([
+      for (final c in payrollCorrections)
+        if (c.studentId == user.id &&
+            c.key == PayrollRequirement.requirementsKey)
+          c,
+    ]..sort((a, b) => b.sentMs.compareTo(a.sentMs))).firstOrNull;
     final items = [
-      item(
-        'Application requirements',
-        mark(PayrollRequirement.requirementsKey),
+      MyPayItem(
+        label: 'Application requirements',
+        status: requirementsMark?.status,
+        note: requirementsMark?.note,
+        studentSends: true,
+        sentCorrection:
+            requirementsMark?.isReturned == true &&
+            newestCorrection != null &&
+            newestCorrection.id != requirementsMark?.fileRef,
       ),
       item('Endorsement Letter', mark(PayrollRequirement.endorsementKey)),
       item(

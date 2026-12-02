@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
+import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/document_preview.dart';
+import 'payroll_requirements_screen.dart' show askForPayrollNote;
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only screen listing everything supervisors have forwarded — approved
@@ -42,6 +44,9 @@ class _HeadForwardsScreenState extends State<HeadForwardsScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final query = _search.trim().toLowerCase();
+    // Each DTR's payroll requirement, so a DTR is checked or returned here
+    // as on Payroll Requirements (one decision, both pages).
+    final dtrs = state.dtrRequirementsByForward();
 
     final forwards = state.headForwards.where((f) {
       if (_typeFilter != 'All' && f.type != _typeFilter) return false;
@@ -258,6 +263,7 @@ class _HeadForwardsScreenState extends State<HeadForwardsScreen> {
                       studentName: byStudent[group]!.first.studentName,
                       items: byStudent[group]!,
                       state: state,
+                      dtrs: dtrs,
                     ),
               ],
             ),
@@ -314,12 +320,15 @@ class _StudentGroup extends StatefulWidget {
   final String studentName;
   final List<HeadForward> items;
   final AppState state;
+  final Map<String, ({PayrollRecord row, PayrollRequirement requirement})>
+  dtrs;
 
   const _StudentGroup({
     super.key,
     required this.studentName,
     required this.items,
     required this.state,
+    required this.dtrs,
   });
 
   @override
@@ -443,6 +452,7 @@ class _StudentGroupState extends State<_StudentGroup> {
                         key: ValueKey(f.id),
                         item: f,
                         state: widget.state,
+                        dtr: widget.dtrs[f.id],
                       ),
                     )
                     .toList(),
@@ -457,7 +467,18 @@ class _StudentGroupState extends State<_StudentGroup> {
 class _ForwardTile extends StatefulWidget {
   final HeadForward item;
   final AppState state;
-  const _ForwardTile({super.key, required this.item, required this.state});
+
+  /// For a DTR: its payroll requirement and the student's row, so it is
+  /// checked or returned here. Null for reports and evaluations (and a DTR
+  /// for a month with no hours), which are marked seen instead.
+  final ({PayrollRecord row, PayrollRequirement requirement})? dtr;
+
+  const _ForwardTile({
+    super.key,
+    required this.item,
+    required this.state,
+    this.dtr,
+  });
 
   @override
   State<_ForwardTile> createState() => _ForwardTileState();
@@ -590,6 +611,137 @@ class _ForwardTileState extends State<_ForwardTile> {
     );
   }
 
+  /// The DTR's payroll decision, the same one Payroll Requirements shows.
+  Widget _dtrStatus(PayrollRequirement r) {
+    final mark = r.mark;
+    final (IconData icon, Color color, String text) = r.isChecked
+        ? (
+            Icons.check_circle_rounded,
+            _reviewedGreen,
+            'Checked for payroll by ${mark!.by}',
+          )
+        : r.isResent
+        ? (
+            Icons.autorenew_rounded,
+            AppTheme.blue500,
+            'A new copy came in after it was returned. Check it again.',
+          )
+        : r.isReturned
+        ? (
+            Icons.reply_rounded,
+            AppTheme.red500,
+            'Returned: "${mark!.note ?? ''}"',
+          )
+        : (
+            Icons.hourglass_empty_rounded,
+            AppTheme.amber500,
+            'Waiting for your check (it counts for payroll).',
+          );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(fontSize: 12, color: color, height: 1.35),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Check / Return for a DTR (Undo once checked), as on Payroll
+  /// Requirements.
+  List<Widget> _dtrButtons(
+    ({PayrollRecord row, PayrollRequirement requirement}) dtr,
+  ) {
+    final r = dtr.requirement;
+    Future<void> run(Future<void> Function() action) async {
+      setState(() => _saving = true);
+      try {
+        await action();
+      } catch (e) {
+        if (mounted) {
+          AppSnackBar.show(
+            context,
+            'Could not save: $e',
+            type: SnackType.error,
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    }
+
+    if (r.isChecked) {
+      return [
+        TextButton.icon(
+          onPressed: _saving
+              ? null
+              : () => run(
+                  () => widget.state.clearPayrollRequirement(dtr.row, r),
+                ),
+          icon: const Icon(Icons.undo_rounded, size: 16),
+          label: const Text('Undo'),
+          style: TextButton.styleFrom(foregroundColor: AppTheme.slate500),
+        ),
+      ];
+    }
+    return [
+      FilledButton.icon(
+        onPressed: _saving
+            ? null
+            : () => run(
+                () => widget.state.checkPayrollRequirement(dtr.row, r),
+              ),
+        icon: _saving
+            ? _spinner(Colors.white)
+            : const Icon(Icons.check_rounded),
+        label: const Text('Check'),
+        style: _buttonStyle(
+          background: _reviewedGreen,
+          foreground: Colors.white,
+        ),
+      ),
+      if (!r.isReturned || r.isResent)
+        OutlinedButton.icon(
+          onPressed: _saving
+              ? null
+              : () async {
+                  final note = await askForPayrollNote(
+                    context,
+                    title: 'Return ${r.label}',
+                    intro:
+                        'The supervisor is asked to correct it and send it '
+                        'again; ${dtr.row.studentName} is told too.',
+                    label: 'What needs correcting',
+                    hint:
+                        'e.g. Sep 12 is missing its time-out; no supervisor '
+                        'signature',
+                    confirmLabel: 'Return',
+                  );
+                  if (note == null || !mounted) return;
+                  await run(
+                    () => widget.state.returnPayrollRequirement(
+                      dtr.row,
+                      r,
+                      note,
+                    ),
+                  );
+                },
+          icon: const Icon(Icons.reply_rounded),
+          label: const Text('Return'),
+          style: _buttonStyle(
+            background: Colors.white,
+            foreground: AppTheme.red500,
+            side: const BorderSide(color: AppTheme.slate300),
+          ),
+        ),
+    ];
+  }
+
   Widget _reviewedButton() {
     final reviewed = item.reviewed;
     final button = OutlinedButton.icon(
@@ -601,7 +753,7 @@ class _ForwardTileState extends State<_ForwardTile> {
                   ? Icons.check_circle_rounded
                   : Icons.check_circle_outline_rounded,
             ),
-      label: Text(reviewed ? 'Reviewed' : 'Mark as reviewed'),
+      label: Text(reviewed ? 'Seen' : 'Mark as seen'),
       style: _buttonStyle(
         background: reviewed ? AppTheme.emerald50 : Colors.white,
         foreground: reviewed ? _reviewedGreen : AppTheme.slate700,
@@ -613,7 +765,7 @@ class _ForwardTileState extends State<_ForwardTile> {
       ),
     );
     return Tooltip(
-      message: reviewed ? 'Mark as not reviewed' : 'Mark as reviewed',
+      message: reviewed ? 'Mark as not seen' : 'Mark as seen',
       child: button,
     );
   }
@@ -717,9 +869,23 @@ class _ForwardTileState extends State<_ForwardTile> {
                         runSpacing: 8,
                         children: [
                           if (_hasFile) _downloadButton(),
-                          _reviewedButton(),
+                          if (widget.dtr == null)
+                            _reviewedButton()
+                          else ...[
+                            ..._dtrButtons(widget.dtr!),
+                            // A copy sent after its month was checked (or one
+                            // from before DTRs were checked here) can still be
+                            // marked seen.
+                            if (widget.dtr!.requirement.isChecked &&
+                                !item.reviewed)
+                              _reviewedButton(),
+                          ],
                         ],
                       ),
+                      if (widget.dtr != null) ...[
+                        const SizedBox(height: 8),
+                        _dtrStatus(widget.dtr!.requirement),
+                      ],
                     ],
                   ),
                 ),
