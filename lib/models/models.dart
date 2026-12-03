@@ -1907,18 +1907,30 @@ class ScreeningRecord {
 
   /// Keyed by applicant + academic year so re-screening the same person in a
   /// later academic year creates a new historical record instead of
-  /// overwriting the previous one.
+  /// overwriting the previous one. Without an applicant, by the application;
+  /// without either (a walk-in from "New Applicant Screening"), by
+  /// [fallback], the record's own id, or a new one from the clock. A
+  /// [fallback] that is already a screening id is kept as it is, so saving a
+  /// walk-in again keeps its id.
   static String stableIdForApplicant({
     required String applicantId,
     String? applicationId,
     String? fallback,
     String? academicYear,
   }) {
-    final seed = applicantId.trim().isNotEmpty
-        ? applicantId.trim()
-        : (applicationId ??
-              fallback ??
-              DateTime.now().millisecondsSinceEpoch.toString());
+    final applicant = applicantId.trim();
+    final application = (applicationId ?? '').trim();
+    final own = (fallback ?? '').trim();
+    if (applicant.isEmpty && application.isEmpty && own.startsWith('screen-')) {
+      return own;
+    }
+    final seed = applicant.isNotEmpty
+        ? applicant
+        : application.isNotEmpty
+        ? application
+        : own.isNotEmpty
+        ? own
+        : DateTime.now().millisecondsSinceEpoch.toString();
     final yearSuffix = (academicYear ?? '').trim().isNotEmpty
         ? '-${academicYear!.trim()}'
         : '';

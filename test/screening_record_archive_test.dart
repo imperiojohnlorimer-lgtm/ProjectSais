@@ -62,6 +62,7 @@ final _head = User(
 
 ScreeningRecord _record({
   String id = 'screen-s1-2026-2027',
+  String applicationId = '',
   String applicantId = 's1',
   String fullName = 'Kristel Macutong',
   String studentNumber = '23B0626',
@@ -69,7 +70,7 @@ ScreeningRecord _record({
   String? archivedBy,
 }) => ScreeningRecord(
   id: id,
-  applicationId: '',
+  applicationId: applicationId,
   applicantId: applicantId,
   fullName: fullName,
   studentNumber: studentNumber,
@@ -326,6 +327,111 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '');
     await tester.pumpAndSettle();
     expect(find.text('Ana Reyes'), findsOneWidget);
+  });
+
+  group('walk-in screenings', () {
+    String idOf({
+      String applicantId = '',
+      String? applicationId = '',
+      String? fallback,
+    }) => ScreeningRecord.stableIdForApplicant(
+      applicantId: applicantId,
+      applicationId: applicationId,
+      fallback: fallback,
+      academicYear: '2026-2027',
+    );
+
+    test('each gets its own id, kept when saved again', () {
+      final id = idOf();
+      expect(id, matches(RegExp(r'^screen-\d+-2026-2027$')));
+      expect(idOf(fallback: id), id);
+      // One saved before this fix keeps the id it has.
+      expect(idOf(fallback: 'screen--2026-2027'), 'screen--2026-2027');
+      expect(idOf(fallback: 'legacy-1'), 'screen-legacy-1-2026-2027');
+      // Applicants and applications are keyed as before.
+      expect(
+        idOf(applicantId: 's1', applicationId: 'app_1', fallback: 'x'),
+        'screen-s1-2026-2027',
+      );
+      expect(
+        idOf(applicationId: 'app_1', fallback: 'screen-x'),
+        'screen-app_1-2026-2027',
+      );
+      expect(
+        idOf(applicationId: null, fallback: 'old'),
+        'screen-old-2026-2027',
+      );
+    });
+
+    testWidgets('two walk-ins are two records', (tester) async {
+      await pumpRecords(tester, []);
+      Future<void> walkIn(String name, String studentId) async {
+        await tapVisible(tester, find.text('New Applicant Screening'));
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Full Name'),
+          name,
+        );
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Student ID / Applicant #'),
+          studentId,
+        );
+        // Typing scrolls the field into view once the frame settles: let it,
+        // or it scrolls the Save button back out.
+        await tester.pumpAndSettle();
+        await tapVisible(tester, find.text('Save Assessment Record').first);
+      }
+
+      await walkIn('Juan Dela Cruz', '23B0001');
+      // No Student ID: the duplicate clean-up leaves it alone.
+      await walkIn('Maria Santos', '');
+
+      expect(store.records, hasLength(2));
+      expect(store.records.keys, everyElement(isNot('screen--2026-2027')));
+      expect(
+        store.records.values.map((r) => r.fullName),
+        unorderedEquals(['Juan Dela Cruz', 'Maria Santos']),
+      );
+      expect(find.text('Screening Records (2)'), findsOneWidget);
+      expect(find.text('Juan Dela Cruz'), findsOneWidget);
+      expect(find.text('Maria Santos'), findsOneWidget);
+    });
+
+    testWidgets('a walk-in saved before the fix keeps its id when edited', (
+      tester,
+    ) async {
+      await pumpRecords(tester, [
+        _record(
+          id: 'screen--2026-2027',
+          applicantId: '',
+          fullName: 'Walk In',
+          studentNumber: '23B0002',
+        ),
+      ]);
+      await tapVisible(tester, find.text('Review Sheet'));
+      await tapVisible(tester, find.text('Save Assessment Record').first);
+
+      expect(store.records.keys, ['screen--2026-2027']);
+      expect(find.text('Screening Records (1)'), findsOneWidget);
+    });
+
+    testWidgets('a record with only an application is keyed by it', (
+      tester,
+    ) async {
+      await pumpRecords(tester, [
+        _record(
+          id: 'old-app9',
+          applicationId: 'app_9',
+          applicantId: '',
+          fullName: 'Ana Reyes',
+          studentNumber: '23B0003',
+        ),
+      ]);
+      await tapVisible(tester, find.text('Review Sheet'));
+      await tapVisible(tester, find.text('Save Assessment Record').first);
+
+      expect(store.records.keys, ['screen-app_9-2026-2027']);
+      expect(store.records['screen-app_9-2026-2027']!.applicationId, 'app_9');
+    });
   });
 
   test('archive fields are saved only when set', () {
