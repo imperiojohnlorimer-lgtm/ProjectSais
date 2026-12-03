@@ -5235,7 +5235,10 @@ class AppState extends ChangeNotifier {
   }
 
   // ─── Applications ──────────────────────────────────
-  Future<void> saveScreeningRecord(ScreeningRecord record) async {
+  /// Saves [record] under its stable id and returns it as saved. Whether
+  /// it is archived is [record]'s: the form passes on the archive state of
+  /// the record it opened.
+  Future<ScreeningRecord> saveScreeningRecord(ScreeningRecord record) async {
     _firestoreService ??= FirestoreService();
     final recordYear = record.academicYear ?? academicYear;
     final stableRecord = record
@@ -5287,6 +5290,44 @@ class AppState extends ChangeNotifier {
       ),
     ];
     notifyListeners();
+    return stableRecord;
+  }
+
+  /// Archives screening record [id] (Head only), or puts it back with
+  /// [archived] false: it leaves or rejoins the Screening Records list. The
+  /// record itself is unchanged and still used everywhere else. Returns why
+  /// it couldn't, or null when saved.
+  Future<String?> setScreeningRecordArchived(String id, bool archived) async {
+    if (role != 'Head') return 'Only the Head can archive screening records.';
+    final original = screeningRecords.where((r) => r.id == id).firstOrNull;
+    if (original == null) return 'This screening record is no longer listed.';
+    final by = currentUser?.name ?? 'Head';
+    try {
+      _firestoreService ??= FirestoreService();
+      await _firestoreService!.setScreeningRecordArchived(
+        id,
+        archived: archived,
+        by: by,
+      );
+    } catch (error) {
+      debugPrint('Could not archive screening record $id: $error');
+      return archived
+          ? 'Could not archive it. Check your connection and try again.'
+          : 'Could not restore it. Check your connection and try again.';
+    }
+    screeningRecords = [
+      for (final r in screeningRecords)
+        r.id != id
+            ? r
+            : archived
+            ? r.copyWithMeta(
+                archivedAt: DateTime.now().toUtc().toIso8601String(),
+                archivedBy: by,
+              )
+            : r.copyWithMeta(clearArchive: true),
+    ];
+    notifyListeners();
+    return null;
   }
 
   /// [list] with [item] added at the front, unless it's already there. A

@@ -1862,6 +1862,13 @@ class ScreeningRecord {
   final String? academicYear;
   final String? createdAt;
 
+  /// When the Head archived it (ISO, UTC) and who: it leaves the Screening
+  /// Records list (shown under "Archived"). Nothing else changes: the
+  /// application card, documents and history still use it.
+  final String? archivedAt;
+  final String? archivedBy;
+  bool get isArchived => archivedAt != null;
+
   const ScreeningRecord({
     required this.id,
     required this.applicationId,
@@ -1888,6 +1895,8 @@ class ScreeningRecord {
     this.status = 'Completed',
     this.academicYear,
     this.createdAt,
+    this.archivedAt,
+    this.archivedBy,
   });
 
   /// The average of every skill and overall rating, out of 5.
@@ -1942,36 +1951,46 @@ class ScreeningRecord {
     status: status,
     academicYear: academicYear,
     createdAt: createdAt,
+    archivedAt: archivedAt,
+    archivedBy: archivedBy,
   );
 
-  ScreeningRecord copyWithMeta({String? academicYear, String? createdAt}) =>
-      ScreeningRecord(
-        id: id,
-        applicationId: applicationId,
-        applicantId: applicantId,
-        fullName: fullName,
-        studentNumber: studentNumber,
-        academicProgram: academicProgram,
-        yearLevel: yearLevel,
-        permanentAddress: permanentAddress,
-        presentAddress: presentAddress,
-        contactInformation: contactInformation,
-        targetOfficeId: targetOfficeId,
-        targetOfficeName: targetOfficeName,
-        skills: skills,
-        skillNotes: skillNotes,
-        overall: overall,
-        overallNotes: overallNotes,
-        recommendation: recommendation,
-        interviewerName: interviewerName,
-        interviewerDate: interviewerDate,
-        notedByName: notedByName,
-        notedByTitle: notedByTitle,
-        generalNotes: generalNotes,
-        status: status,
-        academicYear: academicYear ?? this.academicYear,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  /// With [clearArchive] the copy is no longer archived.
+  ScreeningRecord copyWithMeta({
+    String? academicYear,
+    String? createdAt,
+    String? archivedAt,
+    String? archivedBy,
+    bool clearArchive = false,
+  }) => ScreeningRecord(
+    id: id,
+    applicationId: applicationId,
+    applicantId: applicantId,
+    fullName: fullName,
+    studentNumber: studentNumber,
+    academicProgram: academicProgram,
+    yearLevel: yearLevel,
+    permanentAddress: permanentAddress,
+    presentAddress: presentAddress,
+    contactInformation: contactInformation,
+    targetOfficeId: targetOfficeId,
+    targetOfficeName: targetOfficeName,
+    skills: skills,
+    skillNotes: skillNotes,
+    overall: overall,
+    overallNotes: overallNotes,
+    recommendation: recommendation,
+    interviewerName: interviewerName,
+    interviewerDate: interviewerDate,
+    notedByName: notedByName,
+    notedByTitle: notedByTitle,
+    generalNotes: generalNotes,
+    status: status,
+    academicYear: academicYear ?? this.academicYear,
+    createdAt: createdAt ?? this.createdAt,
+    archivedAt: clearArchive ? null : archivedAt ?? this.archivedAt,
+    archivedBy: clearArchive ? null : archivedBy ?? this.archivedBy,
+  );
 
   factory ScreeningRecord.fromJson(Map<String, dynamic> json) =>
       ScreeningRecord(
@@ -2000,6 +2019,8 @@ class ScreeningRecord {
         status: json['status']?.toString() ?? 'Completed',
         academicYear: json['academicYear']?.toString(),
         createdAt: json['createdAt']?.toString(),
+        archivedAt: Application._textOrNull(json['archivedAt']),
+        archivedBy: Application._textOrNull(json['archivedBy']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2028,6 +2049,8 @@ class ScreeningRecord {
     'status': status,
     'academicYear': academicYear,
     'createdAt': createdAt,
+    if (archivedAt != null) 'archivedAt': archivedAt,
+    if (archivedBy != null) 'archivedBy': archivedBy,
   };
 
   static Map<String, int> _intMap(dynamic value) => value is Map

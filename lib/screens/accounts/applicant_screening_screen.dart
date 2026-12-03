@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
+import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/web_download_stub.dart'
     if (dart.library.html) '../../utils/web_download.dart'
@@ -91,6 +92,9 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
 
   String view = 'queue';
 
+  /// Whether the Screening Records tab lists the archived records instead.
+  bool _showArchivedRecords = false;
+
   /// What the search box holds: part of a name or a skill.
   String _search = '';
 
@@ -149,10 +153,22 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               a.status == Application.waitlisted,
         )
         .length;
+    // Archived records are only listed under "Archived"; that view goes
+    // away by itself once nothing is archived.
+    final liveRecords = state.screeningRecords
+        .where((r) => !r.isArchived)
+        .toList();
+    final archivedRecords = state.screeningRecords
+        .where((r) => r.isArchived)
+        .toList();
+    // Nothing archived any more: the next one archived doesn't open it.
+    if (archivedRecords.isEmpty) _showArchivedRecords = false;
+    final viewingArchived = _showArchivedRecords;
     final query = _search.trim().toLowerCase();
+    final shownRecords = viewingArchived ? archivedRecords : liveRecords;
     final records = query.isEmpty
-        ? state.screeningRecords
-        : state.screeningRecords
+        ? shownRecords
+        : shownRecords
               .where((r) => r.fullName.toLowerCase().contains(query))
               .toList();
 
@@ -230,7 +246,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
                   _tab(
                     isMobile ? 'Records' : 'Screening Records',
                     'records',
-                    state.screeningRecords.length,
+                    liveRecords.length,
                     Icons.workspace_premium_outlined,
                   ),
                   const SizedBox(width: 8),
@@ -264,7 +280,12 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               switch (view) {
                 'form' => _form(state),
                 'print' => _print(),
-                _ => _records(records),
+                _ => _records(
+                  records,
+                  viewingArchived: viewingArchived,
+                  liveCount: liveRecords.length,
+                  archivedCount: archivedRecords.length,
+                ),
               },
           ],
         ),
@@ -310,11 +331,117 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
     );
   }
 
-  Widget _records(List<ScreeningRecord> records) {
+  Widget _records(
+    List<ScreeningRecord> records, {
+    required bool viewingArchived,
+    required int liveCount,
+    required int archivedCount,
+  }) {
     final state = context.watch<AppState>();
-    return _grid(records.length, (index) {
-      return _recordCard(state, records[index]);
-    });
+    final grid = _grid(
+      records.length,
+      (index) => _recordCard(state, records[index]),
+    );
+    // The switch only shows while something is archived.
+    if (archivedCount == 0) return grid;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _recordsPill('Records ($liveCount)', !viewingArchived, false),
+            _recordsPill('Archived ($archivedCount)', viewingArchived, true),
+          ],
+        ),
+        const SizedBox(height: 22),
+        grid,
+      ],
+    );
+  }
+
+  /// One side of the Records | Archived switch above the screening records.
+  Widget _recordsPill(String label, bool active, bool archived) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => setState(() => _showArchivedRecords = archived),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? AppTheme.maroon50 : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: active ? AppTheme.maroon200 : AppTheme.slate200,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              archived ? Icons.archive_outlined : Icons.list_alt_outlined,
+              size: 14,
+              color: active ? AppTheme.maroon : AppTheme.slate500,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: active ? AppTheme.maroon : AppTheme.slate600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Archives [record] (after asking), or puts an archived one back. The
+  /// key keeps the spinner with this record while the list changes.
+  Widget _archiveRecordButton(ScreeningRecord record) {
+    final archived = record.isArchived;
+    return AsyncButton(
+      key: ValueKey('archive-record-${record.id}'),
+      kind: AsyncButtonKind.text,
+      label: archived ? 'Restore' : 'Archive',
+      busyLabel: archived ? 'Restoring…' : 'Archiving…',
+      icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+      iconSize: 15,
+      style: TextButton.styleFrom(foregroundColor: AppTheme.slate600),
+      confirm: archived
+          ? null
+          : () => showConfirmDialog(
+              context,
+              title: 'Archive screening record?',
+              message:
+                  '${record.fullName}\'s screening record leaves this list '
+                  'and is kept under "Archived", where you can restore it. '
+                  'Nothing else changes: their application and score stay '
+                  'as they are.',
+              confirmLabel: 'Archive',
+              confirmColor: AppTheme.slate700,
+            ),
+      onPressed: () async {
+        final state = context.read<AppState>();
+        // Taken now: the card leaves this list once the save lands.
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final problem = await state.setScreeningRecordArchived(
+          record.id,
+          !archived,
+        );
+        if (messenger == null) return;
+        AppSnackBar.showWithMessenger(
+          messenger,
+          problem ??
+              (archived
+                  ? '${record.fullName}\'s screening record is back in the list.'
+                  : '${record.fullName}\'s screening record was archived.'),
+          type: problem == null ? SnackType.success : SnackType.error,
+        );
+      },
+    );
   }
 
   Widget _recordCard(AppState state, ScreeningRecord record) {
@@ -436,6 +563,13 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
             const SizedBox(height: 6),
             _recordMetaRow(Icons.history_outlined, 'AY ${record.academicYear}'),
           ],
+          if (record.isArchived) ...[
+            const SizedBox(height: 6),
+            _recordMetaRow(
+              Icons.archive_outlined,
+              'Archived by ${record.archivedBy ?? 'the Head'}',
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [
@@ -466,6 +600,11 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _archiveRecordButton(record),
+          ),
         ],
       ),
     );
@@ -2472,6 +2611,14 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
       fallback: activeRecord?.id,
       academicYear: recordYear,
     );
+    // The record opened in the form, as it is now: archived or restored
+    // since the form opened, it stays that way.
+    final opened = activeRecord == null
+        ? null
+        : state.screeningRecords
+                  .where((r) => r.id == activeRecord!.id)
+                  .firstOrNull ??
+              activeRecord;
     final record = ScreeningRecord(
       id: stableId,
       academicYear: recordYear,
@@ -2500,16 +2647,24 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
       notedByName: state.currentUser?.name ?? '',
       notedByTitle: 'Head of Student Assistantship',
       generalNotes: remarks.text,
+      // An archived record saved again stays archived.
+      archivedAt: opened?.archivedAt,
+      archivedBy: opened?.archivedBy,
     );
+    final ScreeningRecord saved;
     try {
-      await _saveRecordAndDecide(state, record, deciding);
+      saved = await _saveRecordAndDecide(state, record, deciding);
     } catch (e) {
       if (mounted) _say('Could not save the assessment: $e');
       return;
     }
     if (!mounted) return;
-    activeRecord = record;
-    setState(() => view = 'records');
+    activeRecord = saved;
+    setState(() {
+      // Back to the list the saved record is on.
+      _showArchivedRecords = saved.isArchived;
+      view = 'records';
+    });
   }
 
   /// A red message under the page, for a save that failed.
@@ -2523,12 +2678,14 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
     ),
   );
 
-  Future<void> _saveRecordAndDecide(
+  /// Saves [record] and decides the application when [deciding]; returns
+  /// the record as saved.
+  Future<ScreeningRecord> _saveRecordAndDecide(
     AppState state,
     ScreeningRecord record,
     bool deciding,
   ) async {
-    await state.saveScreeningRecord(record);
+    final saved = await state.saveScreeningRecord(record);
     if (activeApplication != null) {
       // Already approved stays approved; saving it again only finishes
       // making them a Student Assistant if that was cut short.
@@ -2543,6 +2700,7 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
       // applicant, in their portal and in the decision notification.
       await state.updateApplicationStatus(activeApplication!.id, status);
     }
+    return saved;
   }
 
   String _today() {

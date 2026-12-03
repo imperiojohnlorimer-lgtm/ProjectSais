@@ -2361,6 +2361,24 @@ class FirestoreService {
     await _screeningRecords.doc(id).delete();
   }
 
+  /// Archives screening record [id] (with [by], the Head's name) or, with
+  /// [archived] false, puts it back. Only those two fields change.
+  Future<void> setScreeningRecordArchived(
+    String id, {
+    required bool archived,
+    String? by,
+  }) => _screeningRecords.doc(id).update(
+    archived
+        ? {
+            'archivedAt': DateTime.now().toUtc().toIso8601String(),
+            'archivedBy': by ?? 'Head',
+          }
+        : {
+            'archivedAt': FieldValue.delete(),
+            'archivedBy': FieldValue.delete(),
+          },
+  );
+
   // Notifications
 
   Future<List<Map<String, dynamic>>> getNotificationsForUser(
