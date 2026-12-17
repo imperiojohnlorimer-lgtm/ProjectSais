@@ -137,18 +137,58 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
 
 - Clock-in/out is by QR and decided by the `clock-attendance` function.
   Dates are saved as `Oct 5, 2026`; times as `8:02 AM`.
-- Each office has its own code per session (`attendanceQr/{officeId}`,
-  made by `AppState.generateAttendanceQrToken(office)`; only the office's
-  supervisors, listed by id in `headIds`, may read or write it). The code
-  stays the same all session so it can be printed. The function accepts a
-  scan only if the code was saved for an active office whose
-  `assistantIds` hold the student, and saves that `officeId` on the
+- **Office hours** (`lib/models/office_hours.dart`,
+  `lib/models/app_state/office_hours.dart`, editor
+  `lib/widgets/office_hours_editor.dart`): `officeHours/{officeId}` holds an
+  office's hours for all 7 days, `officeHours/{officeId}__{uid}` one SA's own
+  hours (any days; a missing day follows the office). Days are a map
+  `'1'..'7'` (Monday = 1) of flat int lists `[start1, end1, start2, end2]`
+  in minutes past midnight, Philippine time. No document = the default
+  7:30 AM–12:00 PM and 12:30 PM–5:00 PM every day. At most 2 stretches
+  ("blocks") a day, each 30 min–12 h, 30 min or more apart
+  (`blocksProblem`). The Head or the office's Supervisor (by id) edits them
+  (Supervisor Attendance "Office hours", the Head's Offices cards); SAs read
+  the office's and their own (My Office "Your hours"). The rules check only
+  the shape and int types of `days` (the full check would pass the rules'
+  expression limit): the app and the function check the rest, and the
+  function skips a day that breaks them. Changes notify the SAs concerned and
+  the other side (Heads / the office's Supervisors), and apply from the next
+  clock-in: a record keeps a snapshot of its block (`blockStart`,
+  `blockEnd`, `blockNo`, `hoursSource`, `blockEndsAt` timestamp,
+  `lateMinutes`, `remindSlot`). Records from before keep the old rule
+  (`AttendanceRecord.block` falls back to the default morning for a time-in
+  up to 12:00 PM, else the afternoon).
+- The function's `// #region hours rules` (`hours.test.ts`) is the source of
+  truth; the Dart side mirrors it. Clock-in opens 15 minutes before a block
+  and closes at its end; pay runs only inside the block
+  (`hoursBeforeBlockClip` keeps the unclipped figure), then the class cut,
+  then the weekly cap; a clock-out counts until 15 minutes after the end
+  (capped at 11:59 PM). Late = minutes after the block's start, only on the
+  first record of that block that day and not while a class covers the
+  start (`LatePill`, Head rows and CSV "Late clock-ins"). A missed time-out
+  is marked only after `blockEndsAt` + 15 min (the rules refuse sooner).
+- Each office has one code document (`attendanceQr/{officeId}`, made by
+  `AppState.generateAttendanceQrToken(office, at, block, replaceLive)`;
+  only the office's supervisors, listed by id in `headIds`, may read or
+  write it), keyed `yyyyMMdd-HHmm-HHmm` for the block it was made for (the
+  older `yyyyMMdd-AM`/`-PM` keys mean the default blocks). The generator
+  offers only blocks open now (`qrBlocksToday`) and asks before replacing
+  a code still in use; the rules refuse an old app's `-AM`/`-PM` code
+  over a block code of the same day (`oldKeyOverBlockKey`). A code is
+  checked for its block's window only at clock-in; a clock-out takes any
+  of today's codes for the office. The function accepts a scan only if the code was saved for an active office
+  whose `assistantIds` hold the student, and saves that `officeId` on the
   clock-in record. `meta/current_qr`, the old school-wide code, is no
   longer used.
+- Clock-out reminders: 30 minutes before the block ends, rounded down to the
+  5 minutes (`remindSlot` `yyyyMMdd-HHmm` on the record). `schedule.sql`
+  runs `clockout-reminders` every 5 minutes; it reads records whose
+  `remindSlot` is the current or previous slot. The app shows the same
+  reminder while open (`AppStateClockOutReminder.clockOutReminderMessage`).
 - **No attendance during class.** The approved class schedule (only
   `recurringSchedules/{uid}.classSchedules`, the Head-written versions; never
   the weekly rules) blocks clock-in from a class's start until its end
-  (online classes too), and a session's paid hours stop when a class starts
+  (online classes too), and a stretch's paid hours stop when a class starts
   (`hoursBeforeClassCut` keeps the full figure; the weekly cap then trims
   what is left, `hoursBeforeWeeklyCap`). The function decides scans (its
   `// #region class rules`, tested by `classes.test.ts`); the app mirrors
@@ -161,7 +201,9 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
 - When there was no code to scan, a Supervisor (their offices' SAs) or the
   Head (any SA) records a finished stretch by hand
   (`AppState.recordManualAttendance`, `lib/widgets/record_attendance_dialog.dart`):
-  time-in and time-out both, one session, up to 7 days back, no overlap
+  time-in and time-out both, within one block of the SA's hours that day
+  (from its early clock-in to its grace end; pay clipped to the block), up
+  to 7 days back, no overlap
   with the SA's other records (pay approval is the Admin's data, so it
   isn't checked). Ids are
   `<uid>_<yyyyMMdd>_manual_<ms>` so they never clash with the function's
@@ -197,7 +239,7 @@ Statuses: `Pending` → `For Screening` → `Approved` / `Waitlisted`, or
   student, and put back only their own record if the save fails. Rebuild
   records with `copyWith` so the edit fields aren't dropped. A manual
   time-out must pass `AppState.manualTimeOutProblem` (after the time-in,
-  not past the record's session end, not later than now on today's
+  not past the record's block grace end, not later than now on today's
   record); screens call it before the confirm and show the reason.
 - Records are matched to a person by id, and by name only when the record
   was saved without one (`AppState._isRecordOf`): two students may share a

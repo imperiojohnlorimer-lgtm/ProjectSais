@@ -274,11 +274,24 @@ class _RecordAttendanceDialogState extends State<RecordAttendanceDialog> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    if (_assistant != null && _day != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '${weekdayNames[_day!.weekday - 1]}: '
+                          '${hoursSummary(state.hoursFor(_assistant!.id, _day!.weekday).blocks)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.slate700,
+                          ),
+                        ),
+                      ),
                     const Text(
-                      'One session at a time (7:30 AM–12:00 PM or '
-                      '12:30 PM–5:00 PM), up to 7 days back. The weekly '
-                      'hours limit applies, the record shows you entered '
-                      'it, and the student assistant is notified.',
+                      'One stretch of their office hours at a time, up to 7 '
+                      'days back; only time within the hours counts. The '
+                      'weekly hours limit applies, the record shows you '
+                      'entered it, and the student assistant is notified.',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.slate500),
                     ),
                     if (_error != null) ...[

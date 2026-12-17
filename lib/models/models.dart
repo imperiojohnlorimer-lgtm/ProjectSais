@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'application_form.dart';
 import 'class_schedule.dart';
+import 'office_hours.dart';
 import 'payroll_requirements.dart';
 
 export 'application_form.dart';
@@ -9,6 +10,7 @@ export 'class_schedule.dart';
 import 'person_name.dart';
 import '../utils/philippine_dates.dart';
 export 'dtr_accomplishment_report.dart';
+export 'office_hours.dart';
 export 'payroll_requirements.dart';
 export 'payroll_sheet.dart';
 export 'person_name.dart';
@@ -325,9 +327,11 @@ class Office {
   }
 }
 
-/// An office's attendance QR code for one session (`attendanceQr/{officeId}`
-/// in Firestore). Only that office's student assistants can clock in with
-/// it, and only during [sessionKey] (`yyyyMMdd-AM` / `yyyyMMdd-PM`).
+/// An office's attendance QR code for one stretch of its hours
+/// (`attendanceQr/{officeId}` in Firestore). Only that office's student
+/// assistants can clock in with it, and only from 15 minutes before the
+/// stretch in [sessionKey] (`yyyyMMdd-HHmm-HHmm`; older codes
+/// `yyyyMMdd-AM` / `-PM`, the default hours) until 15 minutes after it.
 class OfficeQr {
   final String token;
   final String sessionKey;
@@ -338,6 +342,13 @@ class OfficeQr {
     required this.sessionKey,
     required this.generatedAt,
   });
+
+  /// The stretch of hours this code is for, or null when its key can't be
+  /// read.
+  HoursBlock? get block => parseQrSessionKey(sessionKey)?.block;
+
+  /// The day (`yyyyMMdd`) this code is for.
+  String? get day => parseQrSessionKey(sessionKey)?.day;
 }
 
 /// What approving a supervisor's request for a student assistant does to
@@ -921,6 +932,26 @@ class AttendanceRecord {
   // record staff entered by hand, the student's office then). Null on
   // records from before offices had their own codes.
   final String? officeId;
+  // The stretch of hours this clock-in was for (minutes past midnight,
+  // Philippine time), as clock-attendance found them then: the first or
+  // second of the day ([blockNo]), from the student's own hours, the
+  // office's or the default ([hoursSource]). Null on records from before
+  // offices set their hours; see [block].
+  final int? blockStart;
+  final int? blockEnd;
+  final int? blockNo;
+  final String? hoursSource;
+  // When [blockEnd] falls (the rules keep a missed time-out flag off the
+  // record until 15 minutes after it).
+  final DateTime? blockEndsAt;
+  // Minutes late at the clock-in (only the first of that stretch that day;
+  // a class going on at the start moves it). Null or 0: on time.
+  final int? lateMinutes;
+  // The clock-out reminder job's slot (`yyyyMMdd-HHmm`).
+  final String? remindSlot;
+  // The hours from time-in to time-out when the stretch's start or end
+  // trimmed them (pay runs only inside it).
+  final double? hoursBeforeBlockClip;
 
   AttendanceRecord({
     required this.id,
@@ -938,7 +969,39 @@ class AttendanceRecord {
     this.editedAt,
     this.editNote,
     this.officeId,
+    this.blockStart,
+    this.blockEnd,
+    this.blockNo,
+    this.hoursSource,
+    this.blockEndsAt,
+    this.lateMinutes,
+    this.remindSlot,
+    this.hoursBeforeBlockClip,
   });
+
+  /// The stretch of hours this record is for: the one saved on it, else
+  /// (a record from before offices set their hours) the default morning
+  /// for a time-in up to 12:00 PM, the afternoon after. Null when the
+  /// time-in can't be read.
+  HoursBlock? get block {
+    final start = blockStart;
+    final end = blockEnd;
+    if (start != null && end != null && start < end) {
+      return HoursBlock(start, end);
+    }
+    final minutes = parseClockMinutes(timeIn);
+    return minutes == null ? null : legacyBlockFor(minutes);
+  }
+
+  /// Whether the clock-in came after the stretch had started.
+  bool get isLate => (lateMinutes ?? 0) > 0;
+
+  /// "12 minutes late", or null.
+  String? get lateLabel {
+    final late = lateMinutes ?? 0;
+    if (late <= 0) return null;
+    return '$late minute${late == 1 ? '' : 's'} late';
+  }
 
   /// "Time-out recorded at 4:30 PM by Maria on Oct 26", or null for a record
   /// nobody has changed by hand.
@@ -1009,6 +1072,14 @@ class AttendanceRecord {
     editedAt: editedAt ?? this.editedAt,
     editNote: editNote ?? this.editNote,
     officeId: officeId,
+    blockStart: blockStart,
+    blockEnd: blockEnd,
+    blockNo: blockNo,
+    hoursSource: hoursSource,
+    blockEndsAt: blockEndsAt,
+    lateMinutes: lateMinutes,
+    remindSlot: remindSlot,
+    hoursBeforeBlockClip: hoursBeforeBlockClip,
   );
 
   factory AttendanceRecord.fromJson(Map<String, dynamic> json) =>
@@ -1030,7 +1101,25 @@ class AttendanceRecord {
         editedAt: json['editedAt']?.toString(),
         editNote: json['editNote']?.toString(),
         officeId: json['officeId']?.toString(),
+        blockStart: _intOrNull(json['blockStart']),
+        blockEnd: _intOrNull(json['blockEnd']),
+        blockNo: _intOrNull(json['blockNo']),
+        hoursSource: json['hoursSource']?.toString(),
+        blockEndsAt: switch (json['blockEndsAt']) {
+          final Timestamp t => t.toDate(),
+          final DateTime d => d,
+          final String s => DateTime.tryParse(s),
+          _ => null,
+        },
+        lateMinutes: _intOrNull(json['lateMinutes']),
+        remindSlot: json['remindSlot']?.toString(),
+        hoursBeforeBlockClip: json['hoursBeforeBlockClip'] is num
+            ? (json['hoursBeforeBlockClip'] as num).toDouble()
+            : null,
       );
+
+  static int? _intOrNull(Object? value) =>
+      value is num ? value.toInt() : int.tryParse(value?.toString() ?? '');
 }
 
 /// One subject/row of a student assistant's weekly class schedule, used to

@@ -581,14 +581,21 @@ class _DutyStatus extends StatelessWidget {
           ? 'On duty'
           : 'On duty · ${_formatElapsed(now.difference(start))}';
       detail = 'Timed in at ${record.timeIn}';
-      final session = start == null
+      // The hours it was clocked in for (a change to them applies from the
+      // next clock-in).
+      final block = record.block;
+      final end = start == null || block == null
           ? null
-          : state.attendanceQrSessionLabel(start);
-      final end = start == null ? null : state.attendanceQrSessionEnd(start);
-      if (session != null && end != null) {
+          : DateTime(
+              start.year,
+              start.month,
+              start.day,
+            ).add(Duration(minutes: block.end));
+      if (end != null) {
         hint =
-            '$session ends at ${_formatClock(end)}. Time out before then, '
-            'or this session won\'t count.';
+            'Your hours end at ${_formatClock(end)}. Time out by then: time '
+            "after it isn't paid, and without a time-out these hours won't "
+            'count.';
       }
       // A class on their schedule stops the hours (clock-attendance).
       final minute = now.hour * 60 + now.minute;
@@ -614,17 +621,18 @@ class _DutyStatus extends StatelessWidget {
       }
     } else {
       headline = 'Not on duty';
-      final session = state.attendanceQrSessionLabel(now);
-      final next = state.nextAttendanceSessionStart(now);
+      final hoursToday = state.myHoursOn(now).blocks;
+      final block = state.myBlockNow(now);
+      final next = state.myNextBlock(now);
       if (atCap) {
         detail =
             'You\'ve reached this week\'s '
             '${_formatHours(AppState.weeklyHourCap)}-hour limit.';
         hint = 'You can time in again on Monday.';
-      } else if (session != null) {
-        detail =
-            '$session is open until '
-            '${_formatClock(state.attendanceQrSessionEnd(now)!)}.';
+      } else if (block != null) {
+        detail = now.hour * 60 + now.minute < block.start
+            ? 'Your hours ${block.label}: you can time in now.'
+            : 'Your hours now: ${block.label}.';
         final inClass = classAt(
           state.myClassesToday(now),
           now.hour * 60 + now.minute,
@@ -636,10 +644,12 @@ class _DutyStatus extends StatelessWidget {
             : 'Scan the attendance QR code on the Attendance page to time in.';
       } else if (next != null) {
         detail =
-            '${state.attendanceQrSessionLabel(next)} opens at '
-            '${_formatClock(next)}.';
+            'Your next hours today: ${next.label}. You can time in from '
+            '${minutesLabel(next.opensAt)}.';
+      } else if (hoursToday.isEmpty) {
+        detail = 'You have no hours today.';
       } else {
-        detail = 'Today\'s sessions are over.';
+        detail = 'Today\'s hours are over.';
       }
     }
 

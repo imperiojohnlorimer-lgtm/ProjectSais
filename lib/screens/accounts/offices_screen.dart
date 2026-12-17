@@ -8,6 +8,7 @@ import '../../models/models.dart';
 import '../../services/supabase_storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/file_names.dart';
+import '../../widgets/office_hours_editor.dart';
 import '../../widgets/office_picture.dart';
 import '../../widgets/shared_widgets.dart';
 
@@ -1799,6 +1800,15 @@ class _OfficeCardState extends State<_OfficeCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _officeHeader(context, isMobile),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                isMobile ? 12 : 18,
+                0,
+                isMobile ? 12 : 18,
+                10,
+              ),
+              child: OfficeHoursSummary(office: office),
+            ),
             Padding(
               padding: EdgeInsets.fromLTRB(
                 isMobile ? 12 : 18,

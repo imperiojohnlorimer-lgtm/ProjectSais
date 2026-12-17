@@ -2656,25 +2656,28 @@ class FirestoreService {
   }
 
   // Attendance QR tokens, one doc per office ---------------------------------------
-  /// The attendance QR code of office [officeId] for [sessionKey]: the one
-  /// already saved for that session, or else [candidate], saved now. Read
-  /// and written in one transaction, so two devices opening the session
-  /// together settle on one code instead of the second overwriting a code
-  /// that's already posted. [sessionOf] tells which session a saved code
-  /// belongs to. Returns the winning code's document.
+  /// The attendance QR code of office [officeId] for [sessionKey] (one
+  /// stretch of the office's hours): the one already saved for it, or else
+  /// [candidate], saved now. Read and written in one transaction, so two
+  /// devices opening the same hours together settle on one code instead of
+  /// the second overwriting a code that's already posted. [sessionOf] tells
+  /// which hours a saved code belongs to. A saved code for other hours that
+  /// [keep] says is still in use is kept and returned instead (the caller
+  /// asks before replacing it). Returns the winning code's document.
   Future<Map<String, dynamic>> claimSessionQrToken(
     String officeId,
     String officeName,
     String candidate,
     String sessionKey, {
     required String? Function(Map<String, dynamic> doc) sessionOf,
+    bool Function(Map<String, dynamic> doc)? keep,
   }) {
     final doc = _db.collection('attendanceQr').doc(officeId);
     return _db.runTransaction((transaction) async {
       final saved = (await transaction.get(doc)).data();
       if (saved != null &&
           saved['token'] is String &&
-          sessionOf(saved) == sessionKey) {
+          (sessionOf(saved) == sessionKey || (keep?.call(saved) ?? false))) {
         return saved;
       }
       final fresh = <String, dynamic>{
@@ -2692,6 +2695,29 @@ class FirestoreService {
       return fresh;
     });
   }
+
+  // Office hours --------------------------------------------------------------
+  /// Saves [hours] (an office's, or a student assistant's own in it), signed
+  /// by the person saving and stamped with the server's time.
+  Future<void> saveOfficeHours(
+    OfficeHours hours, {
+    required String byId,
+    required String byName,
+    required String byRole,
+  }) => _db.collection('officeHours').doc(hours.id).set({
+    'officeId': hours.officeId,
+    'assistantId': hours.assistantId,
+    'days': hours.daysJson(),
+    'updatedById': byId,
+    'updatedByName': byName.length > 100 ? byName.substring(0, 100) : byName,
+    'updatedByRole': byRole,
+    'updatedAt': FieldValue.serverTimestamp(),
+  });
+
+  /// Removes the hours saved under [id]: an office then has the default
+  /// hours, a student assistant follows the office's.
+  Future<void> deleteOfficeHours(String id) =>
+      _db.collection('officeHours').doc(id).delete();
 
   /// Updates an announcement (partial update).
   Future<void> updateAnnouncement(String id, Map<String, dynamic> data) async {

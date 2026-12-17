@@ -103,9 +103,8 @@ void main() {
       expect(reminder.type, 'attendance');
       expect(
         reminder.message,
-        'Your morning session ends at 12:00 PM. Scan the attendance QR code '
-        'to clock out before then, or this session won\'t count toward your '
-        'hours.',
+        'Your hours end at 12:00 PM. Scan the attendance QR code to clock '
+        'out by then, or this stretch won\'t count toward your hours.',
       );
       final saved = store.added.single;
       expect(saved['id'], 'clockout_r1');
@@ -123,7 +122,7 @@ void main() {
       expect(
         reminder!.message,
         startsWith(
-          'Your afternoon session ends at '
+          'Your hours end at '
           '5:00 PM.',
         ),
       );

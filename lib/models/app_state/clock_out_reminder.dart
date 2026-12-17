@@ -3,18 +3,26 @@ part of '../app_state.dart';
 // ─── Clock-out reminder ────────────────────────────
 extension AppStateClockOutReminder on AppState {
   /// When the holder of [record] is reminded to clock out:
-  /// [AppState.clockOutReminderLead] before its session ends. Null when its time-in
-  /// can't be read, falls outside both sessions, or comes after that moment
+  /// [AppState.clockOutReminderLead] before the hours it was clocked in for
+  /// ([AttendanceRecord.block]) end, as the clockout-reminders job does.
+  /// Null when its time-in can't be read or comes at or after that moment
   /// (they'd be reminded the instant they clocked in).
   DateTime? clockOutReminderTime(AttendanceRecord record) {
     final day = _parseFormattedDate(record.date);
     final start = day == null ? null : _parseTime(record.timeIn, day);
-    if (start == null) return null;
-    final end = attendanceQrSessionEnd(start);
-    if (end == null) return null;
+    final block = record.block;
+    if (day == null || start == null || block == null) return null;
+    final end = day.add(Duration(minutes: block.end));
     final remindAt = end.subtract(AppState.clockOutReminderLead);
     return start.isBefore(remindAt) ? remindAt : null;
   }
+
+  /// The reminder's text for hours ending at [end], as the clockout-reminders
+  /// job words it.
+  static String clockOutReminderMessage(DateTime end) =>
+      'Your hours end at ${minutesLabel(end.hour * 60 + end.minute)}. Scan '
+      'the attendance QR code to clock out by then, or this stretch won\'t '
+      'count toward your hours.';
 
   /// Reminds the signed-in Student Assistant to clock out once a session
   /// they're clocked in to is [AppState.clockOutReminderLead] from its end, and sets
@@ -41,7 +49,8 @@ extension AppStateClockOutReminder on AppState {
       } else if (now.isBefore(end)) {
         sent ??= _sendClockOutReminder(user, record, end);
       }
-      // Past its end it's a missed time-out, which staff sessions void.
+      // Past its end it's too late to say "by then" (and 15 minutes on,
+      // a missed time-out, which staff sessions void).
     }
 
     if (next != null) {
@@ -64,19 +73,11 @@ extension AppStateClockOutReminder on AppState {
       return null;
     }
 
-    final session = attendanceQrSessionLabel(end) ?? 'Session';
-    final hour = end.hour % 12 == 0 ? 12 : end.hour % 12;
-    final clock =
-        '$hour:${end.minute.toString().padLeft(2, '0')} '
-        '${end.hour < 12 ? 'AM' : 'PM'}';
     final reminder = AppNotification(
       id: id,
       userId: user.id,
       title: 'Time to Clock Out',
-      message:
-          'Your ${session.toLowerCase()} ends at $clock. Scan the attendance '
-          'QR code to clock out before then, or this session won\'t count '
-          'toward your hours.',
+      message: AppStateClockOutReminder.clockOutReminderMessage(end),
       type: 'attendance',
       createdAt: _formattedToday(),
     );

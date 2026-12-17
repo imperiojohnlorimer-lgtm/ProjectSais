@@ -19,6 +19,56 @@ import '../../utils/web_download_stub.dart'
     if (dart.library.html) '../../utils/web_download.dart'
     as web_download;
 
+/// A day's attendance [sessions] (earliest first) on the form's two pairs
+/// of IN/OUT columns. MORNING takes a stretch of hours starting before
+/// noon, AFTERNOON one starting after; when a day's two stretches fall on
+/// the same side (an office open 1:00–3:00 PM and 4:00–6:00 PM), the
+/// second uses the other pair. Records of one stretch share its pair: the
+/// first time-in, the last time-out. A third stretch folds into its own
+/// side's pair so no time is dropped.
+@visibleForTesting
+({String? amIn, String? amOut, String? pmIn, String? pmOut}) dtrPairsOf(
+  List<AttendanceRecord> sessions,
+) {
+  String? amIn, amOut, pmIn, pmOut;
+  HoursBlock? amBlock, pmBlock;
+  for (final s in sessions) {
+    final block = s.block;
+    final naturalPm = block == null
+        ? (parseClockMinutes(s.timeIn) ?? 0) >= 720
+        : block.start >= 720;
+    bool fits(bool pm) {
+      final taken = pm ? pmIn : amIn;
+      final held = pm ? pmBlock : amBlock;
+      return taken == null || (block != null && held == block);
+    }
+
+    final usePm = fits(naturalPm)
+        ? naturalPm
+        : fits(!naturalPm)
+        ? !naturalPm
+        : naturalPm;
+    if (usePm) {
+      if (pmIn == null) {
+        pmIn = s.timeIn;
+        pmOut = s.timeOut;
+        pmBlock = block;
+      } else {
+        pmOut = s.timeOut ?? pmOut;
+      }
+    } else {
+      if (amIn == null) {
+        amIn = s.timeIn;
+        amOut = s.timeOut;
+        amBlock = block;
+      } else {
+        amOut = s.timeOut ?? amOut;
+      }
+    }
+  }
+  return (amIn: amIn, amOut: amOut, pmIn: pmIn, pmOut: pmOut);
+}
+
 /// Supervisor screen: generate a student assistant's official
 /// "DTR/Accomplishment Report/Class Schedule" document for a given month,
 /// pre-filled from verified attendance (DTR) records, then editable and
@@ -1112,7 +1162,7 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
         (a, b) => (_hour24(a.timeIn) ?? 0).compareTo(_hour24(b.timeIn) ?? 0),
       );
 
-      String? amIn, amOut, pmIn, pmOut;
+      final pairs = dtrPairsOf(sessions);
       var totalHours = 0.0;
       var hasOngoing = false;
       var missedTimeOut = false;
@@ -1128,32 +1178,15 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
         } else if (s.isActive) {
           hasOngoing = true;
         }
-        final inIsPm = _isPm(s.timeIn);
-        if (!inIsPm && amIn == null) {
-          amIn = s.timeIn;
-          amOut = s.timeOut;
-        } else if (inIsPm && pmIn == null) {
-          pmIn = s.timeIn;
-          pmOut = s.timeOut;
-        } else {
-          // Extra session in an already-filled slot: push into the other
-          // half if it's free, otherwise fold its time into the existing
-          // out-time so no data is silently dropped.
-          if (!inIsPm) {
-            amOut = s.timeOut ?? amOut;
-          } else {
-            pmOut = s.timeOut ?? pmOut;
-          }
-        }
       }
 
       final approvedWork = _accomplishmentOf(tasksByDay[day] ?? const []);
       return DtrDayEntry(
         day: day,
-        amIn: amIn,
-        amOut: amOut,
-        pmIn: pmIn,
-        pmOut: pmOut,
+        amIn: pairs.amIn,
+        amOut: pairs.amOut,
+        pmIn: pairs.pmIn,
+        pmOut: pairs.pmOut,
         totalHours: totalHours == 0 ? null : totalHours,
         note: missedTimeOut
             ? 'Missed time-out — please record the time-out'
@@ -1353,8 +1386,6 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
     if (!isPm && hour == 12) hour = 0;
     return hour;
   }
-
-  bool _isPm(String time) => (_hour24(time) ?? 0) >= 12;
 
   /// Builds the report data from the current form state, persisting any
   /// schedule edits along the way. Shared by "Generate & Download" and

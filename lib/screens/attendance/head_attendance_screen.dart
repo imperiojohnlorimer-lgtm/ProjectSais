@@ -8,6 +8,7 @@ import '../../utils/csv.dart';
 import '../../utils/csv_export.dart';
 import '../../utils/list_print.dart';
 import '../../widgets/export_list_button.dart';
+import '../../widgets/late_pill.dart';
 import '../../widgets/record_attendance_dialog.dart';
 import '../../widgets/shared_widgets.dart';
 
@@ -23,6 +24,7 @@ List<List<Object?>> attendanceCsvRows(List<AssistantAttendance> rows) => [
     'Verified hours',
     'Days with hours',
     'Missed time-outs',
+    'Late clock-ins',
     'Clocked in now',
     'Last record',
   ],
@@ -35,6 +37,7 @@ List<List<Object?>> attendanceCsvRows(List<AssistantAttendance> rows) => [
       double.parse(row.hours.toStringAsFixed(2)),
       row.verifiedDays,
       row.missedTimeOuts,
+      row.records.where((r) => r.isLate && !r.isArchived).length,
       row.clockedIn ? 'Yes' : 'No',
       row.lastDate,
     ],
@@ -915,6 +918,11 @@ class _RecordLineState extends State<_RecordLine> {
               : 'In ${record.timeIn} · Out ${record.timeOut}',
           style: const TextStyle(fontSize: 12, color: AppTheme.slate600),
         ),
+        if (record.lateLabel case final late?)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: LatePill(label: late),
+          ),
         if (officeName.isNotEmpty)
           Text(
             'Office: $officeName',

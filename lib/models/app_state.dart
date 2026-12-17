@@ -44,6 +44,7 @@ part 'app_state/staff_requests.dart';
 part 'app_state/supervisor_cards.dart';
 part 'app_state/class_schedules.dart';
 part 'app_state/manual_attendance.dart';
+part 'app_state/office_hours.dart';
 part 'app_state/guided_tour.dart';
 
 /// Why something can't be sent to the Head, worded for the Supervisor.
@@ -327,109 +328,49 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // Attendance QR scanning is only allowed during these two daily windows
-  // (morning session and afternoon session, with a lunch break in between).
-  static const _qrMorningStartMinutes = 7 * 60 + 30; // 7:30 AM
-  static const _qrMorningEndMinutes = 12 * 60; // 12:00 PM
-  static const _qrAfternoonStartMinutes = 12 * 60 + 30; // 12:30 PM
-  static const _qrAfternoonEndMinutes = 17 * 60; // 5:00 PM
+  /// Office hours saved in Firestore (`officeHours`): the offices' and,
+  /// for staff, every student assistant's own; for a Student Assistant,
+  /// only their own. See app_state/office_hours.dart.
+  List<OfficeHours> officeHours = [];
 
-  /// Whether the given time (defaults to now) falls within an allowed
-  /// attendance QR scanning window.
-  bool isWithinAttendanceQrWindow([DateTime? at]) =>
-      attendanceQrSessionKey(at) != null;
-
-  /// The session [at] (defaults to now) belongs to, or null when it falls
-  /// outside both windows.
-  String? attendanceQrSessionKey([DateTime? at]) {
-    final now = at ?? philippineClock();
-    final minutes = now.hour * 60 + now.minute;
-    final String half;
-    if (minutes >= _qrMorningStartMinutes && minutes <= _qrMorningEndMinutes) {
-      half = 'AM';
-    } else if (minutes >= _qrAfternoonStartMinutes &&
-        minutes <= _qrAfternoonEndMinutes) {
-      half = 'PM';
-    } else {
-      return null;
-    }
-    final y = now.year.toString().padLeft(4, '0');
-    final m = now.month.toString().padLeft(2, '0');
-    final d = now.day.toString().padLeft(2, '0');
-    return '$y$m$d-$half';
-  }
-
-  /// Human label for the session running at [at], e.g. `Morning session`.
-  String? attendanceQrSessionLabel([DateTime? at]) {
-    final key = attendanceQrSessionKey(at);
-    if (key == null) return null;
-    return key.endsWith('AM') ? 'Morning session' : 'Afternoon session';
-  }
-
-  /// When the session running at [at] ends — the moment its QR code stops
-  /// being accepted.
-  DateTime? attendanceQrSessionEnd([DateTime? at]) {
-    final now = at ?? philippineClock();
-    final key = attendanceQrSessionKey(now);
-    if (key == null) return null;
-    final endMinutes = key.endsWith('AM')
-        ? _qrMorningEndMinutes
-        : _qrAfternoonEndMinutes;
-    return DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).add(Duration(minutes: endMinutes));
-  }
-
-  /// When the next session opens today, if [at] (defaults to now) falls
-  /// before the morning window or in the lunch break. Null during a session
-  /// and once the afternoon session has ended.
-  DateTime? nextAttendanceSessionStart([DateTime? at]) {
-    final now = at ?? philippineClock();
-    final minutes = now.hour * 60 + now.minute;
-    final int startMinutes;
-    if (minutes < _qrMorningStartMinutes) {
-      startMinutes = _qrMorningStartMinutes;
-    } else if (minutes > _qrMorningEndMinutes &&
-        minutes < _qrAfternoonStartMinutes) {
-      startMinutes = _qrAfternoonStartMinutes;
-    } else {
-      return null;
-    }
-    return DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).add(Duration(minutes: startMinutes));
-  }
-
-  /// Returns [office]'s QR token for the session running right now, minting
-  /// and persisting one only when that office has no token for the session
-  /// yet.
+  /// Returns [office]'s QR token for a stretch of its hours open at [at]
+  /// (Philippine time; default now): [block] when given, else the open one
+  /// ([qrBlocksToday]) that started last. The code already saved for that
+  /// stretch is handed back, so re-opening the generator never breaks a
+  /// printed code; a new one is minted and saved only when there is none.
   ///
-  /// Calling this again during the same session hands back the same code, so
-  /// a printed QR keeps working until the session ends. Returns null outside
-  /// the two daily windows.
+  /// A code saved for other hours that are still open (their clock-in, or
+  /// their 15-minute clock-out grace, hasn't ended) is kept and returned
+  /// instead unless [replaceLive]: check [attendanceQrFor]'s block against
+  /// the one asked for, and ask before calling again with [replaceLive].
+  /// Returns null when no stretch is open.
   ///
   /// Throws when the code can't be read or saved. The server checks every
   /// scan against the saved code, so showing one that isn't saved would
   /// only get every scan rejected — and minting a replacement because a
-  /// read failed would break the code already posted for the session.
+  /// read failed would break the code already posted.
   Future<String?> generateAttendanceQrToken(
     Office office, [
     DateTime? at,
+    HoursBlock? block,
+    bool replaceLive = false,
   ]) async {
     final now = at ?? philippineClock();
-    final sessionKey = attendanceQrSessionKey(now);
-    if (sessionKey == null) return null;
+    final minute = now.hour * 60 + now.minute;
+    final open = qrBlocksToday(office, now);
+    final chosen = block != null && block.isOpenAt(minute)
+        ? block
+        : (block == null ? open.lastOrNull : null);
+    if (chosen == null) return null;
+    final sessionKey = qrSessionKey(now, chosen);
+    final today = qrDayKey(now);
 
-    // Already holding this office's token for the session.
+    // Already holding this office's token for those hours.
     final held = attendanceQrCodes[office.id];
     if (held != null && held.sessionKey == sessionKey) return held.token;
     final account = currentUser?.id;
 
-    // Random, not a timestamp: the session is public knowledge and the
+    // Random, not a timestamp: the hours are public knowledge and the
     // minute the code was made is easy to narrow down, so anything derived
     // from them could be guessed and sent to clock-attendance without ever
     // seeing the posted QR.
@@ -439,14 +380,22 @@ class AppState extends ChangeNotifier {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
 
-    // Kept only if no other device has saved this session's code already.
+    // Kept only if no other device has saved this stretch's code already.
     _firestoreService ??= FirestoreService();
     final doc = await _firestoreService!.claimSessionQrToken(
       office.id,
       office.name,
       'SAIS-ATT-$sessionKey-$secret',
       sessionKey,
-      sessionOf: _sessionKeyOfQrDoc,
+      sessionOf: (doc) => doc['sessionKey'] as String?,
+      keep: replaceLive
+          ? null
+          : (doc) {
+              final saved = parseQrSessionKey(doc['sessionKey'] as String?);
+              return saved != null &&
+                  saved.day == today &&
+                  saved.block.isOpenAt(minute);
+            },
     );
     final token = doc['token'] as String;
     // Signed out (or switched account) while waiting: the code isn't theirs.
@@ -455,21 +404,12 @@ class AppState extends ChangeNotifier {
       ...attendanceQrCodes,
       office.id: OfficeQr(
         token: token,
-        sessionKey: sessionKey,
+        sessionKey: doc['sessionKey'] as String? ?? sessionKey,
         generatedAt: _generatedAtOfQrDoc(doc) ?? now,
       ),
     };
     notifyListeners();
     return token;
-  }
-
-  /// The session a stored QR doc belongs to. Docs written before sessions
-  /// existed have no `sessionKey`, so derive it from when they were generated.
-  String? _sessionKeyOfQrDoc(Map<String, dynamic> doc) {
-    final stored = doc['sessionKey'] as String?;
-    if (stored != null) return stored;
-    final generatedAt = _generatedAtOfQrDoc(doc);
-    return generatedAt == null ? null : attendanceQrSessionKey(generatedAt);
   }
 
   DateTime? _generatedAtOfQrDoc(Map<String, dynamic> doc) {
@@ -1136,6 +1076,33 @@ class AppState extends ChangeNotifier {
         'Reports',
         fs.collectionStream('reports'),
         (list) => reports = list.map(Report.fromJson).toList(),
+      );
+    }
+
+    // ── Office hours: staff read them all; a Student Assistant the
+    // offices' and their own (the rules allow no more). ──
+    if (isStaff) {
+      listen(
+        'Office hours',
+        fs.collectionStream('officeHours'),
+        (list) => officeHours = list.map(OfficeHours.fromJson).toList(),
+      );
+    } else if (role == 'Student Assistant') {
+      final byQuery = <String, List<OfficeHours>>{};
+      void listenHours(String label, Stream<List<Map<String, dynamic>>> s) {
+        listen(label, s, (list) {
+          byQuery[label] = list.map(OfficeHours.fromJson).toList();
+          officeHours = [for (final group in byQuery.values) ...group];
+        });
+      }
+
+      listenHours(
+        'Office hours: offices',
+        fs.whereStream('officeHours', 'assistantId', ''),
+      );
+      listenHours(
+        'Office hours: own',
+        fs.whereStream('officeHours', 'assistantId', user.id),
       );
     }
 
@@ -2360,6 +2327,7 @@ class AppState extends ChangeNotifier {
     supervisorAvatars = {};
     _syncedSupervisorCards = null;
     attendanceQrCodes = {};
+    officeHours = [];
     taskTemplates = [];
     taskCategories = ['General', 'Administrative', 'Academic'];
     _publishedHeadIds = null;
@@ -6070,10 +6038,10 @@ class AppState extends ChangeNotifier {
       record != null && !record.isArchived && record.isActive;
 
   /// Why [timeOut] (`8:05 AM`) can't close [record] by hand, or null when
-  /// it can: after the time-in, no later than its session's end (a time-in
-  /// up to 12:00 PM is the morning session, else the afternoon, as
-  /// [invalidateMissedTimeOuts] decides), and not later than now on today's
-  /// record. [now] stands in for the clock in tests.
+  /// it can: after the time-in, no later than 15 minutes after the end of
+  /// the hours it was clocked in for ([AttendanceRecord.block]; pay stops
+  /// at the end itself), and not later than now on today's record. [now]
+  /// stands in for the clock in tests.
   String? manualTimeOutProblem(
     AttendanceRecord? record,
     String timeOut, {
@@ -6090,13 +6058,11 @@ class AppState extends ChangeNotifier {
     if (end <= start) {
       return 'The time-out must be after the time-in (${record.timeIn}).';
     }
-    final morning = start <= _qrMorningEndMinutes;
-    if (end > (morning ? _qrMorningEndMinutes : _qrAfternoonEndMinutes)) {
-      return morning
-          ? "The morning session ends at 12:00 PM: the time-out can't be "
-                'later. Record the afternoon separately.'
-          : "The afternoon session ends at 5:00 PM: the time-out can't be "
-                'later.';
+    final block = record.block;
+    if (block != null && end > block.graceEnd) {
+      return "These hours were ${block.label}: the time-out can't be later "
+          'than ${minutesLabel(block.graceEnd)}. Record later hours '
+          'separately.';
     }
     if (record.date == philippineToday(now)) {
       final clock = philippineClock(now);
@@ -6134,11 +6100,21 @@ class AppState extends ChangeNotifier {
     if (manualTimeOutProblem(current, timeOut) != null) return false;
     final worked = _hoursBetween(current!.timeIn, timeOut);
     final inMinute = _parseTimeOfDayMinutes(current.timeIn);
-    final untilClass = cut == null || inMinute == null
+    final outMinute = _parseTimeOfDayMinutes(timeOut);
+    // Pay runs only inside the hours it was clocked in for, as at a scan.
+    final block = current.block;
+    final paid = block == null || inMinute == null || outMinute == null
         ? worked
-        : (cut.at - inMinute) / 60.0;
-    final elapsed = untilClass < worked ? untilClass : worked;
-    final classCutShort = elapsed < worked;
+        : paidMinutesIn(block, inMinute, outMinute) / 60.0;
+    final blockClipped = paid < worked;
+    final from = block == null || inMinute == null
+        ? inMinute
+        : (inMinute > block.start ? inMinute : block.start);
+    final untilClass = cut == null || from == null
+        ? paid
+        : (cut.at - from) / 60.0;
+    final elapsed = untilClass < paid ? (untilClass < 0 ? 0.0 : untilClass) : paid;
+    final classCutShort = elapsed < paid;
     // A person confirming the time-out doesn't lift the weekly cap: the
     // clock-attendance function would have trimmed these hours the same way.
     final totalHours = _hoursWithinWeeklyCap(current, elapsed);
@@ -6174,9 +6150,10 @@ class AppState extends ChangeNotifier {
         'timeOut': timeOut,
         'totalHours': totalHours,
         'isInvalid': false,
-        // Kept alongside, as clock-attendance does, when a class or the
-        // cap trimmed it.
-        if (classCutShort) 'hoursBeforeClassCut': worked,
+        // Kept alongside, as clock-attendance does, when the hours, a
+        // class or the cap trimmed it.
+        if (blockClipped) 'hoursBeforeBlockClip': worked,
+        if (classCutShort) 'hoursBeforeClassCut': paid,
         if (totalHours < elapsed) 'hoursBeforeWeeklyCap': elapsed,
         ...edit.fields,
       });
@@ -6252,11 +6229,13 @@ class AppState extends ChangeNotifier {
     return hour * 60 + minute;
   }
 
-  /// Marks any still-clocked-in attendance record as invalid once its
-  /// session window (morning or afternoon) has closed without a time-out —
-  /// the student missed their time-out, so the record stops counting
-  /// toward verified hours. A record from a previous day that's still
-  /// active is treated the same way (its window is long past).
+  /// Marks any still-clocked-in attendance record as invalid once the
+  /// hours it was clocked in for ([AttendanceRecord.block]) and their
+  /// 15-minute clock-out grace have ended without a time-out — the student
+  /// missed their time-out, so the record stops counting toward verified
+  /// hours. A record from a previous day that's still active is treated the
+  /// same way (its hours are long past), once the rules allow it (they hold
+  /// the flag off until 15 minutes after [AttendanceRecord.blockEndsAt]).
   ///
   /// The time of day is Philippine time, as "today" is: on a device set to
   /// another timezone the two would otherwise disagree. [at] stands in for
@@ -6280,6 +6259,16 @@ class AppState extends ChangeNotifier {
       final recordDay = _parseFormattedDate(record.date);
       if (recordDay != null) {
         if (recordDay.isBefore(todayDay)) {
+          final endsAt = record.blockEndsAt;
+          final instant = (at ?? DateTime.now()).toUtc();
+          if (endsAt != null &&
+              instant.isBefore(
+                endsAt.toUtc().add(
+                  const Duration(minutes: clockOutGraceMinutes),
+                ),
+              )) {
+            continue;
+          }
           toInvalidate.add(record.id);
           continue;
         }
@@ -6289,13 +6278,12 @@ class AppState extends ChangeNotifier {
         continue;
       }
 
-      final timeInMinutes = _parseTimeOfDayMinutes(record.timeIn);
-      if (timeInMinutes == null) continue;
+      final block = record.block;
+      if (block == null) continue;
 
-      final inMorningWindow = timeInMinutes <= _qrMorningEndMinutes;
-      final cutoff = inMorningWindow
-          ? _qrMorningEndMinutes
-          : _qrAfternoonEndMinutes;
+      // The same moment the server stops taking its clock-out (and the
+      // rules allow the flag): 15 minutes after the end.
+      final cutoff = block.end + clockOutGraceMinutes;
       if (nowMinutes > cutoff) {
         toInvalidate.add(record.id);
       }

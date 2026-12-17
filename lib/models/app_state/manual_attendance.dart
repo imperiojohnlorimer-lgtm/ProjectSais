@@ -66,15 +66,15 @@ extension AppStateManualAttendance on AppState {
     ].where((day) => !day.isBefore(start)).toList();
   }
 
-  /// The session ('AM' or 'PM') [minutes] past midnight falls in, or null.
-  static String? _sessionOf(int minutes) {
-    if (minutes >= AppState._qrMorningStartMinutes &&
-        minutes <= AppState._qrMorningEndMinutes) {
-      return 'AM';
-    }
-    if (minutes >= AppState._qrAfternoonStartMinutes &&
-        minutes <= AppState._qrAfternoonEndMinutes) {
-      return 'PM';
+  /// The stretch of [assistant]'s hours on [day] that a time-in at [start]
+  /// and time-out at [end] fit in, as a scan would take them: in from 15
+  /// minutes before it starts, out until 15 minutes after it ends. Null when
+  /// they fit in none.
+  HoursBlock? _manualBlock(User assistant, DateTime day, int start, int end) {
+    for (final block in hoursFor(assistant.id, day.weekday).blocks) {
+      if (block.opensAt <= start && start < block.end && end <= block.graceEnd) {
+        return block;
+      }
     }
     return null;
   }
@@ -125,15 +125,23 @@ extension AppStateManualAttendance on AppState {
     final start = _parseTimeOfDayMinutes(timeIn);
     final end = _parseTimeOfDayMinutes(timeOut);
     if (start == null || end == null) return 'Pick a time-in and a time-out.';
-    final session = _sessionOf(start);
-    if (session == null || _sessionOf(end) == null) {
-      return 'Attendance runs 7:30 AM–12:00 PM and 12:30 PM–5:00 PM.';
-    }
-    if (_sessionOf(end) != session) {
-      return 'The time-in and time-out must be in the same session '
-          '(morning or afternoon). Record each session separately.';
-    }
     if (end <= start) return 'The time-out must be after the time-in.';
+    // The hours decide what fits: wait for them rather than judge by the
+    // default.
+    if (!isLoaded('Office hours')) {
+      return 'The office hours are still loading. Try again in a moment.';
+    }
+    final hours = hoursFor(assistant.id, date.weekday).blocks;
+    final dayName = weekdayNames[date.weekday - 1];
+    if (hours.isEmpty) {
+      return '${assistant.name} has no hours on $dayName.';
+    }
+    if (_manualBlock(assistant, date, start, end) == null) {
+      return "${assistant.name}'s hours on $dayName are "
+          '${hours.map((b) => b.label).join(' and ')}. The time-in and '
+          'time-out must fall within one of them (up to 15 minutes before it '
+          'starts or after it ends): record each stretch separately.';
+    }
     if (date == today) {
       final clock = philippineClock(now);
       if (end > clock.hour * 60 + clock.minute) {
@@ -145,20 +153,16 @@ extension AppStateManualAttendance on AppState {
       if (attendanceDay(record) != date) continue;
       final otherStart = _parseTimeOfDayMinutes(record.timeIn);
       if (otherStart == null) continue;
-      final otherSession = _sessionOf(otherStart);
-      // A record still open runs, as far as anyone knows, to its session's
-      // end.
+      // A record still open runs, as far as anyone knows, to the end of the
+      // hours it was clocked in for (and their clock-out grace).
       final otherEnd = record.isActive
-          ? (otherSession == 'AM'
-                ? AppState._qrMorningEndMinutes
-                : AppState._qrAfternoonEndMinutes)
+          ? record.block?.graceEnd
           : _parseTimeOfDayMinutes(record.timeOut ?? '');
       if (otherEnd == null) continue;
       if (start < otherEnd && otherStart < end) {
         return record.isActive
-            ? '${assistant.name} has a record from ${record.timeIn} that '
-                  'session with no time-out. Use Record time-out on it '
-                  'instead.'
+            ? '${assistant.name} has a record from ${record.timeIn} '
+                  'with no time-out. Use Record time-out on it instead.'
             : 'This overlaps their record from ${record.timeIn} to '
                   '${record.timeOut} that day.';
       }
@@ -234,7 +238,13 @@ extension AppStateManualAttendance on AppState {
         )
         .firstOrNull
         ?.id;
-    final elapsed = _hoursBetween(timeIn, timeOut);
+    // Pay runs only inside the stretch, as at a scan.
+    final inMinute = _parseTimeOfDayMinutes(timeIn)!;
+    final outMinute = _parseTimeOfDayMinutes(timeOut)!;
+    final block = _manualBlock(assistant, date, inMinute, outMinute)!;
+    final hours = hoursFor(assistant.id, date.weekday);
+    final worked = _hoursBetween(timeIn, timeOut);
+    final elapsed = paidMinutesIn(block, inMinute, outMinute) / 60.0;
     final draft = AttendanceRecord(
       id: id,
       studentName: assistant.name,
@@ -258,6 +268,11 @@ extension AppStateManualAttendance on AppState {
       editedBy: edit.by,
       editedAt: edit.at,
       editNote: edit.note,
+      blockStart: block.start,
+      blockEnd: block.end,
+      blockNo: hours.blocks.indexOf(block) + 1,
+      hoursSource: hours.source,
+      blockEndsAt: philippineMomentUtc(date, block.end),
     );
 
     attendance = [record, ...attendance];
@@ -271,8 +286,16 @@ extension AppStateManualAttendance on AppState {
         'timeIn': timeIn,
         'timeOut': timeOut,
         'totalHours': totalHours,
-        // Kept alongside, as clock-attendance does, when the cap trimmed it.
+        // Kept alongside, as clock-attendance does, when the hours or the
+        // cap trimmed it.
+        if (elapsed < worked) 'hoursBeforeBlockClip': worked,
         if (totalHours < elapsed) 'hoursBeforeWeeklyCap': elapsed,
+        // The hours it was for, as clock-attendance saves them.
+        'blockStart': block.start,
+        'blockEnd': block.end,
+        'blockNo': hours.blocks.indexOf(block) + 1,
+        'hoursSource': hours.source,
+        'blockEndsAt': Timestamp.fromDate(philippineMomentUtc(date, block.end)),
         'academicYear': academicYear,
         'officeId': ?officeId,
         'isInvalid': false,

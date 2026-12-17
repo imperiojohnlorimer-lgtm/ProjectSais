@@ -107,11 +107,15 @@ class _FakeFirestore extends FirestoreService with AccountWrites {
     String candidate,
     String sessionKey, {
     required String? Function(Map<String, dynamic> doc) sessionOf,
+    bool Function(Map<String, dynamic> doc)? keep,
   }) async {
     await holdQr?.future;
     if (failQr) throw Exception('unavailable');
     final saved = qrDocs[officeId];
-    if (saved != null && sessionOf(saved) == sessionKey) return saved;
+    if (saved != null &&
+        (sessionOf(saved) == sessionKey || (keep?.call(saved) ?? false))) {
+      return saved;
+    }
     return qrDocs[officeId] = {
       'token': candidate,
       'sessionKey': sessionKey,
@@ -598,6 +602,16 @@ void main() {
     });
 
     test('reuses the code already saved for the session', () async {
+      fake.qrDocs['o1'] = {
+        'token': 'POSTED',
+        'sessionKey': '20260928-0730-1200',
+      };
+
+      expect(await state.generateAttendanceQrToken(library, morning), 'POSTED');
+      expect(state.attendanceQrFor('o1')?.token, 'POSTED');
+    });
+
+    test("an old morning code still counts as the morning's", () async {
       fake.qrDocs['o1'] = {'token': 'POSTED', 'sessionKey': '20260928-AM'};
 
       expect(await state.generateAttendanceQrToken(library, morning), 'POSTED');
@@ -609,7 +623,7 @@ void main() {
 
       final token = await state.generateAttendanceQrToken(library, morning);
 
-      expect(token, startsWith('SAIS-ATT-20260928-AM-'));
+      expect(token, startsWith('SAIS-ATT-20260928-0730-1200-'));
       expect(fake.qrDocs['o1']?['token'], token);
       expect(fake.qrDocs['o1']?['officeName'], 'Library');
     });
@@ -635,15 +649,61 @@ void main() {
       expect(state.attendanceQrFor('o1'), isNull);
     });
 
-    test('no code outside the two sessions', () async {
+    test('no code outside the hours', () async {
       expect(
         await state.generateAttendanceQrToken(
           library,
-          DateTime(2026, 9, 28, 12, 15),
+          DateTime(2026, 9, 28, 17, 30),
         ),
         isNull,
       );
       expect(fake.qrDocs, isEmpty);
+    });
+
+    test("the office's own hours decide which code is made", () async {
+      state.officeHours = [
+        OfficeHours(
+          officeId: 'o1',
+          days: {
+            for (var d = 1; d <= 7; d++) d: const [HoursBlock(1080, 1260)],
+          },
+        ),
+      ];
+      expect(await state.generateAttendanceQrToken(library, morning), isNull);
+      // 5:45 PM: clock-in opens 15 minutes before 6:00 PM.
+      final token = await state.generateAttendanceQrToken(
+        library,
+        DateTime(2026, 9, 28, 17, 45),
+      );
+      expect(token, startsWith('SAIS-ATT-20260928-1800-2100-'));
+      expect(state.qrBlocksToday(library, DateTime(2026, 9, 28, 21, 16)), isEmpty);
+    });
+
+    test('a code still in use is kept unless replacing is confirmed', () async {
+      // 12:15 PM: the morning's code still takes clock-outs, the
+      // afternoon's clock-in has opened.
+      final noon = DateTime(2026, 9, 28, 12, 15);
+      fake.qrDocs['o1'] = {
+        'token': 'MORNING',
+        'sessionKey': '20260928-0730-1200',
+      };
+      expect(state.qrBlocksToday(library, noon), defaultHoursBlocks);
+      expect(
+        await state.generateAttendanceQrToken(
+          library,
+          noon,
+          defaultHoursBlocks[1],
+        ),
+        'MORNING',
+      );
+      final fresh = await state.generateAttendanceQrToken(
+        library,
+        noon,
+        defaultHoursBlocks[1],
+        true,
+      );
+      expect(fresh, startsWith('SAIS-ATT-20260928-1230-1700-'));
+      expect(fake.qrDocs['o1']?['token'], fresh);
     });
 
     test('offers only active offices that list the supervisor by id', () {

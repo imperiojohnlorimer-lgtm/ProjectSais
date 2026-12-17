@@ -202,13 +202,60 @@ void main() {
       expect(problem(day: DateTime(2026, 11, 20)), isNull);
     });
 
-    test('only inside the sessions, one session at a time', () {
+    test('only inside the hours, one stretch at a time', () {
       expect(problem(timeIn: '12:10 PM', timeOut: '12:20 PM'), contains('7:30'));
       expect(
         problem(timeIn: '8:00 AM', timeOut: '1:00 PM'),
-        contains('same session'),
+        contains('within one of them'),
       );
       expect(problem(timeIn: '10:00 AM', timeOut: '9:00 AM'), contains('after'));
+    });
+
+    test("the office's own hours decide, not the default", () {
+      state.officeHours = [
+        OfficeHours(
+          officeId: 'lib',
+          days: {
+            for (var d = 1; d <= 7; d++) d: const [HoursBlock(1080, 1260)],
+          },
+        ),
+      ];
+      final yesterday = DateTime(2026, 11, 26);
+      expect(problem(day: yesterday), contains('6:00 PM–9:00 PM'));
+      expect(
+        problem(day: yesterday, timeIn: '6:00 PM', timeOut: '9:10 PM'),
+        isNull,
+      );
+      expect(
+        problem(day: yesterday, timeIn: '6:00 PM', timeOut: '9:20 PM'),
+        isNotNull,
+      );
+      // Her own hours on Thursday come before the office's.
+      state.officeHours = [
+        ...state.officeHours,
+        OfficeHours(
+          officeId: 'lib',
+          assistantId: 'ana',
+          days: {
+            4: const [HoursBlock(480, 720)],
+          },
+        ),
+      ];
+      expect(problem(day: yesterday), isNull);
+      expect(
+        problem(day: yesterday, timeIn: '6:00 PM', timeOut: '9:00 PM'),
+        isNotNull,
+      );
+    });
+
+    test('a day off has nothing to record', () {
+      state.officeHours = [
+        OfficeHours(
+          officeId: 'lib',
+          days: {for (var d = 1; d <= 7; d++) d: const <HoursBlock>[]},
+        ),
+      ];
+      expect(problem(), contains('no hours on Friday'));
     });
 
     test("today's time-out can't be later than now", () {
@@ -330,7 +377,7 @@ void main() {
         now: _now,
       );
 
-      expect(result, contains('same session'));
+      expect(result, contains('within one of them'));
       expect(store.savedAttendance, isEmpty);
     });
   });

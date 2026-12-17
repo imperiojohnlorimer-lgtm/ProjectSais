@@ -205,7 +205,7 @@ List<TourStep> tourStepsFor(String role, {required bool isPhone}) {
           title: 'Today',
           body:
               'Whether you are on duty, your hours so far, and when your '
-              'session ends.',
+              'hours end.',
           target: TourIds.today,
         ),
         if (isPhone)
@@ -222,7 +222,7 @@ List<TourStep> tourStepsFor(String role, {required bool isPhone}) {
             title: 'Attendance',
             body:
                 'Scan your office QR code here to clock in and out. Clock '
-                'out before your session ends, or it will not count.',
+                'out before your hours end, or it will not count.',
             target: TourIds.nav('attendance'),
           ),
           TourStep(

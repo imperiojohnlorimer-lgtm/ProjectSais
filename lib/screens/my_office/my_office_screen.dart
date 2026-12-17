@@ -144,6 +144,17 @@ class _OfficeCardState extends State<_OfficeCard> {
     final avatars = context.select<AppState, Map<String, String>>(
       (s) => s.supervisorAvatars,
     );
+    // Your hours in this office, day by day (your own where the supervisor
+    // set them, else the office's, else the default).
+    final hours = context.select<AppState, String>((s) {
+      final me = s.currentUser?.id ?? '';
+      return weekSummary(
+        (day) => s.hoursFor(me, day, officeId: office.id).blocks,
+      ).join('\n');
+    });
+    final ownHours = context.select<AppState, bool>(
+      (s) => s.ownHoursOf(office.id, s.currentUser?.id ?? '') != null,
+    );
     final skills = [
       for (final skill in office.requiredSkills)
         if (skill.trim().isNotEmpty) skill.trim(),
@@ -233,6 +244,26 @@ class _OfficeCardState extends State<_OfficeCard> {
               loader: pictureLoader,
             ),
           ],
+          const SizedBox(height: 18),
+          const StudentSectionLabel('YOUR HOURS'),
+          const SizedBox(height: 6),
+          for (final line in hours.split('\n'))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                line,
+                style: const TextStyle(fontSize: 13, color: AppTheme.slate700),
+              ),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            ownHours
+                ? 'Set for you by your supervisor. Clock in up to 15 minutes '
+                      'early; only time within these hours counts.'
+                : 'Your office\'s hours. Clock in up to 15 minutes early; '
+                      'only time within these hours counts.',
+            style: const TextStyle(fontSize: 11.5, color: AppTheme.slate500),
+          ),
           const SizedBox(height: 18),
           StudentSectionLabel(
             supervisors.length > 1 ? 'SUPERVISORS' : 'SUPERVISOR',

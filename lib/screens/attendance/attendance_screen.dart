@@ -14,6 +14,8 @@ import '../../utils/web_print_stub.dart'
     if (dart.library.html) '../../utils/web_print.dart'
     as web_print;
 import '../../widgets/email_notifications_card.dart';
+import '../../widgets/late_pill.dart';
+import '../../widgets/office_hours_editor.dart';
 import '../../widgets/push_notifications_card.dart';
 import '../../widgets/record_attendance_dialog.dart';
 import '../../widgets/shared_widgets.dart';
@@ -619,24 +621,69 @@ class _AttendanceScreenState extends State<AttendanceScreen>
             builder: (_) => _QrOfficePicker(offices: offices),
           );
     if (office == null || !context.mounted) return;
-    if (!state.isWithinAttendanceQrWindow()) {
+    // A code is made for one stretch of the hours (the office's, or an
+    // assistant's own) that is open now: from 15 minutes before it starts
+    // until 15 minutes after it ends.
+    final blocks = state.qrBlocksToday(office);
+    if (blocks.isEmpty) {
       _snack(
         context,
-        'Attendance QR can only be generated 7:30 AM–12:00 PM and '
-        '12:30 PM–5:00 PM.',
+        'No hours are open at ${office.name} right now (today: '
+        '${state.officeHoursToday(office)}). A code can be made from 15 '
+        'minutes before a stretch starts until 15 minutes after it ends.',
         AppTheme.amber500,
       );
       return;
     }
-    // Returns the session's existing code when there already is one, so
-    // re-opening the generator never invalidates a QR that's already posted.
-    final String? token;
+    final block = blocks.length == 1
+        ? blocks.single
+        : await showDialog<HoursBlock>(
+            context: context,
+            builder: (_) => _QrBlockPicker(blocks: blocks),
+          );
+    if (block == null || !context.mounted) return;
+    // Returns the existing code for those hours when there already is one,
+    // so re-opening the generator never invalidates a QR that's already
+    // posted. A code for other hours still in use is kept until confirmed.
+    String? token;
     try {
       token = await runWithBusy(
         context,
-        () => state.generateAttendanceQrToken(office),
+        () => state.generateAttendanceQrToken(office, null, block),
         message: 'Getting the QR code…',
       );
+      final held = state.attendanceQrFor(office.id)?.block;
+      if (token != null && held != null && held != block && context.mounted) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Replace the code in use?'),
+            content: Text(
+              'The code for ${held.label} still works until '
+              '${minutesLabel(held.graceEnd)}. Replace it with a code for '
+              '${block.label}? Anyone still clocked in can clock out with '
+              'the new one; the old one stops working.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Keep the current code'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Replace'),
+              ),
+            ],
+          ),
+        );
+        if (replace == true && context.mounted) {
+          token = await runWithBusy<String?>(
+            context,
+            () => state.generateAttendanceQrToken(office, null, block, true),
+            message: 'Getting the QR code…',
+          );
+        }
+      }
     } catch (error) {
       debugPrint('Could not get the attendance QR: $error');
       if (!context.mounted) return;
@@ -652,7 +699,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>
     if (token == null) {
       _snack(
         context,
-        'The attendance session ended before the code could be generated.',
+        'Those hours ended before the code could be generated.',
         AppTheme.amber500,
       );
       return;
@@ -899,16 +946,17 @@ class _ClockCardState extends State<_ClockCard> {
                       ),
                     ),
                   ),
+                  const _MyHoursNote(),
                   const ClassesTodayNote(),
                   const SizedBox(height: 12),
                   const PushNotificationsCard(
                     title: 'Clock-out reminders',
                     offText:
-                        'Get a notification 30 minutes before your session '
-                        'ends, even with SAIS closed.',
+                        'Get a notification 30 minutes before your hours '
+                        'end, even with SAIS closed.',
                     onText:
                         'On for this device: a notification 30 minutes before '
-                        'your session ends, even with SAIS closed.',
+                        'your hours end, even with SAIS closed.',
                   ),
                   const SizedBox(height: 10),
                   const EmailNotificationsCard(),
@@ -930,7 +978,7 @@ class _ClockCardState extends State<_ClockCard> {
                       textAlign: TextAlign.center,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -954,6 +1002,8 @@ class _ClockCardState extends State<_ClockCard> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  const _OfficeHoursRow(),
                   const SizedBox(height: 10),
                   // For time worked when no code was posted to scan.
                   SizedBox(
@@ -1506,6 +1556,27 @@ class _RecordCard extends StatelessWidget {
                     ],
                   ),
 
+                  if ((record as AttendanceRecord).blockStart != null ||
+                      record.isLate) ...[
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (record.blockStart != null)
+                          Text(
+                            'Hours ${record.block!.label}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.slate500,
+                            ),
+                          ),
+                        if (record.lateLabel case final late?)
+                          LatePill(label: late),
+                      ],
+                    ),
+                  ],
                   if ((record.editSummary as String?) != null) ...[
                     const SizedBox(height: 4),
                     Text(
@@ -1875,6 +1946,50 @@ class _ScannerOverlayPainter extends CustomPainter {
 }
 
 // ── Office picker, for a supervisor who heads several offices ─────────
+/// Asks which stretch of hours a code is for, when more than one is open
+/// now (the office's and an assistant's own).
+class _QrBlockPicker extends StatelessWidget {
+  final List<HoursBlock> blocks;
+
+  const _QrBlockPicker({required this.blocks});
+
+  @override
+  Widget build(BuildContext context) {
+    return SimpleDialog(
+      title: const Text(
+        'Which hours is this code for?',
+        style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w700),
+      ),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(
+            'A code works from 15 minutes before its hours start until 15 '
+            'minutes after they end. Anyone whose own hours are open then '
+            'can use it.',
+            style: TextStyle(fontSize: 13, color: AppTheme.slate500),
+          ),
+        ),
+        for (final block in blocks)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, block),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.schedule_rounded,
+                  size: 18,
+                  color: AppTheme.maroon,
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Text(block.label)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _QrOfficePicker extends StatelessWidget {
   final List<Office> offices;
 
@@ -1959,14 +2074,13 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
     if (_preparingPrint) return;
 
     final state = context.read<AppState>();
-    final sessionLabel = state.attendanceQrSessionLabel();
-    final sessionEnd = state.attendanceQrSessionEnd();
-    // The session is over: a printed copy of this code would never work.
-    if (sessionEnd == null) {
+    final block = _liveBlock(state);
+    // Its hours are over: a printed copy of this code would never work.
+    if (block == null) {
       _showSnack(
         context,
-        'This session has ended, so its code no longer works. Generate a new '
-        'one when the next session starts.',
+        'These hours have ended, so this code no longer works. Generate a '
+        'new one when the next hours start.',
         AppTheme.amber500,
       );
       return;
@@ -1998,8 +2112,8 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
         title: 'SAIS Attendance QR',
         captions: [
           widget.office.name,
-          if (sessionLabel != null) sessionLabel,
-          _printableSessionRange(sessionEnd),
+          'Hours ${block.label}',
+          _printableSessionRange(block),
           'Scan to log in or out.',
         ],
       );
@@ -2020,14 +2134,22 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
     }
   }
 
-  /// Caption naming the day and the hours the printed code covers.
-  String _printableSessionRange(DateTime? sessionEnd) {
-    final now = DateTime.now();
-    final date = _fmtPrintDate(now);
-    if (sessionEnd == null) return date;
-    final isMorning = sessionEnd.hour < 13;
-    final hours = isMorning ? '7:30 AM – 12:00 PM' : '12:30 PM – 5:00 PM';
-    return '$date · valid $hours';
+  /// Caption naming the day and when the printed code is accepted.
+  String _printableSessionRange(HoursBlock block) {
+    final date = _fmtPrintDate(context.read<AppState>().philippineClock());
+    return '$date · valid ${minutesLabel(block.opensAt)} – '
+        '${minutesLabel(block.graceEnd)}';
+  }
+
+  /// The hours of the code shown, while it still takes scans (today, until
+  /// 15 minutes after they end); null once it doesn't.
+  HoursBlock? _liveBlock(AppState state) {
+    final code = state.attendanceQrFor(widget.office.id);
+    final block = code?.block;
+    if (code == null || block == null) return null;
+    final now = state.philippineClock();
+    if (code.day != qrDayKey(now)) return null;
+    return now.hour * 60 + now.minute <= block.graceEnd ? block : null;
   }
 
   static String _fmtPrintDate(DateTime d) {
@@ -2046,12 +2168,6 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
       'December',
     ];
     return '${months[d.month - 1]} ${d.day}, ${d.year}';
-  }
-
-  static String _fmtTime(DateTime d) {
-    final hour = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    final minute = d.minute.toString().padLeft(2, '0');
-    return '$hour:$minute ${d.hour < 12 ? 'AM' : 'PM'}';
   }
 
   @override
@@ -2124,9 +2240,8 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
                   StreamBuilder<int>(
                     stream: _tick,
                     builder: (_, __) {
-                      final sessionLabel = state.attendanceQrSessionLabel();
-                      final sessionEnd = state.attendanceQrSessionEnd();
-                      final ended = sessionLabel == null || sessionEnd == null;
+                      final block = _liveBlock(state);
+                      final ended = block == null;
                       return Column(
                         children: [
                           Row(
@@ -2145,9 +2260,9 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
                               const SizedBox(width: 8),
                               Text(
                                 ended
-                                    ? 'Session over — this code no longer works'
-                                    : '$sessionLabel · valid until '
-                                          '${_fmtTime(sessionEnd)}',
+                                    ? 'Hours over — this code no longer works'
+                                    : 'Hours ${block.label} · valid until '
+                                          '${minutesLabel(block.graceEnd)}',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -2161,8 +2276,8 @@ class _QrGenerateDialogState extends State<_QrGenerateDialog> {
                           if (!ended) ...[
                             const SizedBox(height: 4),
                             Text(
-                              'Works all session for ${widget.office.name}: '
-                              'print it and post it.',
+                              'Works for these hours at '
+                              '${widget.office.name}: print it and post it.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 11,
@@ -2318,6 +2433,86 @@ class _ClassesTodayNoteState extends State<ClassesTodayNote> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The signed-in Student Assistant's hours today, under the Scan button.
+class _MyHoursNote extends StatelessWidget {
+  const _MyHoursNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final now = state.philippineClock();
+    final hours = state.myHoursOn(now);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        children: [
+          const Icon(Icons.schedule_rounded, size: 14, color: AppTheme.slate500),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Your hours today: ${hoursSummary(hours.blocks)}'
+              '${hours.source == 'own' ? ' (your own)' : ''}. You can clock '
+              'in from 15 minutes before they start.',
+              style: const TextStyle(fontSize: 11.5, color: AppTheme.slate500),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Supervisor's office hours today, and the button to set them.
+class _OfficeHoursRow extends StatelessWidget {
+  const _OfficeHoursRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final office = state.qrOffices.firstOrNull;
+    if (office == null) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: AppTheme.slate50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.slate200),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'OFFICE HOURS TODAY',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.slate500,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Today: ${state.officeHoursToday(office)}',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          TextButton.icon(
+            onPressed: () => showOfficeHoursEditor(context, office),
+            icon: const Icon(Icons.edit_calendar_rounded, size: 15),
+            label: const Text('Office hours'),
+          ),
+        ],
       ),
     );
   }
