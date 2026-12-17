@@ -2046,3 +2046,188 @@ test('the Head cannot reactivate a declined sign-up, and can manage a profile wi
     updateDoc(doc(as('head'), 'users', 'old'), { email: 'taken@example.com' }),
   );
 });
+
+// ── office hours ───────────────────────────────────────────────────────
+
+const week = (list) => Object.fromEntries(
+  ['1', '2', '3', '4', '5', '6', '7'].map((d) => [d, list]),
+);
+
+const officeHours = (over = {}) => ({
+  officeId: 'o1',
+  assistantId: '',
+  days: week([1080, 1320]),
+  updatedById: 'sup',
+  updatedByName: 'Sam Supervisor',
+  updatedByRole: 'Supervisor',
+  updatedAt: serverTimestamp(),
+  ...over,
+});
+
+const ownHours = (over = {}) =>
+  officeHours({ assistantId: 'sa', days: { '1': [1140, 1260], '6': [] }, ...over });
+
+test("an office's supervisor sets its hours and an assistant's own", async () => {
+  const db = as('sup');
+  await assertSucceeds(setDoc(doc(db, 'officeHours', 'o1'), officeHours()));
+  await assertSucceeds(setDoc(doc(db, 'officeHours', 'o1__sa'), ownHours()));
+  await assertSucceeds(
+    setDoc(doc(db, 'officeHours', 'o1'), officeHours({ days: week([450, 720, 750, 1020]) })),
+  );
+  // The heaviest write the rules check: two stretches on every day.
+  await assertSucceeds(
+    setDoc(doc(db, 'officeHours', 'o1__sa'), ownHours({ days: week([450, 720, 750, 1020]) })),
+  );
+  await assertSucceeds(deleteDoc(doc(db, 'officeHours', 'o1__sa')));
+  await assertSucceeds(deleteDoc(doc(db, 'officeHours', 'o1')));
+});
+
+test('the Head sets any office\'s hours, signed as the Head', async () => {
+  const db = as('head');
+  const asHead = { updatedById: 'head', updatedByName: 'Hana Head', updatedByRole: 'Head' };
+  await assertSucceeds(setDoc(doc(db, 'officeHours', 'o1'), officeHours(asHead)));
+  await assertSucceeds(setDoc(doc(db, 'officeHours', 'o1__sa'), ownHours(asHead)));
+  // Not in someone else's name or role.
+  await assertFails(setDoc(doc(db, 'officeHours', 'o1'), officeHours()));
+  await assertFails(
+    setDoc(doc(db, 'officeHours', 'o1'), officeHours({ ...asHead, updatedByRole: 'Supervisor' })),
+  );
+  await assertSucceeds(deleteDoc(doc(db, 'officeHours', 'o1')));
+});
+
+test('nobody else sets or clears an office\'s hours', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'officeHours', 'o1'), {
+      ...officeHours(),
+      updatedAt: new Date(),
+    });
+  });
+  for (const uid of ['sup2', 'admin', 'sa', 'stu']) {
+    const signed = {
+      updatedById: uid,
+      updatedByName: 'X',
+      updatedByRole: accounts[uid].role,
+    };
+    await assertFails(setDoc(doc(as(uid), 'officeHours', 'o1'), officeHours(signed)));
+    await assertFails(deleteDoc(doc(as(uid), 'officeHours', 'o1')));
+  }
+  // Heading o1 gives nothing over an office that doesn't exist.
+  await assertFails(
+    setDoc(doc(as('sup'), 'officeHours', 'o9'), officeHours({ officeId: 'o9' })),
+  );
+});
+
+test('the id must match the office and the assistant', async () => {
+  const db = as('sup');
+  await assertFails(setDoc(doc(db, 'officeHours', 'other'), officeHours()));
+  await assertFails(setDoc(doc(db, 'officeHours', 'o1'), ownHours()));
+  await assertFails(setDoc(doc(db, 'officeHours', 'o1__sa'), officeHours()));
+  await assertFails(setDoc(doc(db, 'officeHours', 'o1__x'), ownHours({ assistantId: 'x' })));
+});
+
+test('own hours only for an assistant in the office', async () => {
+  await assertFails(
+    setDoc(doc(as('sup'), 'officeHours', 'o1__stu'), ownHours({ assistantId: 'stu' })),
+  );
+});
+
+test('the hours must have the right shape', async () => {
+  // The lengths and gaps are the app's and the server's to check (the rules'
+  // expression limit): see validHoursDay.
+  const ref = doc(as('sup'), 'officeHours', 'o1');
+  const bad = [
+    { ...week([1080, 1320]), '8': [] }, // no such day
+    { '1': [1080, 1320] }, // an office's hours name every day
+    week([1080]), // half a block
+    week([450, 720, 750, 1020, 1100, 1200]), // three blocks
+    week([450.5, 720]),
+    week(['450', '720']),
+    week('450-720'),
+  ];
+  for (const days of bad) {
+    await assertFails(setDoc(ref, officeHours({ days })));
+  }
+  await assertFails(setDoc(ref, officeHours({ extra: 1 })));
+  await assertFails(setDoc(ref, officeHours({ updatedAt: new Date() })));
+  await assertFails(setDoc(ref, officeHours({ updatedByName: 'x'.repeat(101) })));
+  await assertSucceeds(setDoc(ref, officeHours({ days: week([]) })));
+  await assertSucceeds(setDoc(ref, officeHours({ days: week([450, 720, 750, 1020]) })));
+});
+
+test("an office's hours are read by everyone; own hours by staff and the assistant", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'officeHours', 'o1'), { ...officeHours(), updatedAt: new Date() });
+    await setDoc(doc(db, 'officeHours', 'o1__sa'), { ...ownHours(), updatedAt: new Date() });
+  });
+  for (const uid of ['head', 'sup', 'sup2', 'sa', 'stu', 'admin']) {
+    await assertSucceeds(getDoc(doc(as(uid), 'officeHours', 'o1')));
+  }
+  for (const uid of ['head', 'sup', 'sup2', 'sa']) {
+    await assertSucceeds(getDoc(doc(as(uid), 'officeHours', 'o1__sa')));
+  }
+  for (const uid of ['stu', 'admin']) {
+    await assertFails(getDoc(doc(as(uid), 'officeHours', 'o1__sa')));
+  }
+  // The app's live queries.
+  await assertSucceeds(getDocs(collection(as('head'), 'officeHours')));
+  await assertSucceeds(getDocs(collection(as('sup'), 'officeHours')));
+  const sa = as('sa');
+  await assertSucceeds(getDocs(query(collection(sa, 'officeHours'), where('assistantId', '==', ''))));
+  await assertSucceeds(getDocs(query(collection(sa, 'officeHours'), where('assistantId', '==', 'sa'))));
+  await assertFails(getDocs(collection(sa, 'officeHours')));
+});
+
+test('a code may be saved for a block of the hours', async () => {
+  const ref = doc(as('sup'), 'attendanceQr', 'o1');
+  await assertSucceeds(setDoc(ref, qrCode({ sessionKey: '20261127-1800-2200' })));
+  await assertFails(setDoc(ref, qrCode({ sessionKey: '20261127-1800' })));
+  // The next block's code replaces it.
+  await assertSucceeds(
+    setDoc(ref, qrCode({
+      token: 'SAIS-ATT-20261127-2230-ffffffffffffffffffffffffffffffff',
+      sessionKey: '20261127-2230-2330',
+    })),
+  );
+});
+
+test("an old app's AM/PM code can't replace today's block code", async () => {
+  const ref = doc(as('sup'), 'attendanceQr', 'o1');
+  await assertSucceeds(setDoc(ref, qrCode({ sessionKey: '20261127-0700-1100' })));
+  await assertFails(setDoc(ref, qrCode({ sessionKey: '20261127-PM' })));
+  // Another day's block code is no obstacle.
+  await seedQr('o1', { ...qrCode({ sessionKey: '20261126-1800-2200' }), generatedAt: new Date() });
+  await assertSucceeds(setDoc(ref, qrCode({ sessionKey: '20261127-AM' })));
+});
+
+test("an open record isn't flagged as a missed time-out before its hours end", async () => {
+  const soon = new Date(Date.now() + 60 * 60000); // hours end in an hour
+  const open = (id, blockEndsAt) =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      const r = record({ blockEndsAt, blockStart: 1080, blockEnd: 1320 });
+      delete r.timeOut;
+      delete r.totalHours;
+      await setDoc(doc(ctx.firestore(), 'attendance', id), r);
+    });
+  await open('night', soon);
+  for (const uid of ['sup', 'head']) {
+    await assertFails(updateDoc(doc(as(uid), 'attendance', 'night'), { isInvalid: true }));
+  }
+  // Within the 15 minutes after the end, still not.
+  await open('grace', new Date(Date.now() - 10 * 60000));
+  await assertFails(updateDoc(doc(as('sup'), 'attendance', 'grace'), { isInvalid: true }));
+  // After that it may be.
+  await open('past', new Date(Date.now() - 20 * 60000));
+  await assertSucceeds(updateDoc(doc(as('sup'), 'attendance', 'past'), { isInvalid: true }));
+  // A record from before office hours has no end saved: as before.
+  await open('old', null);
+  await assertSucceeds(updateDoc(doc(as('sup'), 'attendance', 'old'), { isInvalid: true }));
+  // Recording the time-out (which clears the flag) is never held back.
+  await assertSucceeds(
+    updateDoc(doc(as('sup'), 'attendance', 'night'), {
+      timeOut: '7:00 PM',
+      totalHours: 1,
+      isInvalid: false,
+    }),
+  );
+});

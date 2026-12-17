@@ -684,9 +684,25 @@ service cloud.firestore {
             && unchanged('studentId')
           )
         )
-        && validHours();
+        && validHours()
+        && !invalidatesTooSoon();
 
       allow delete: if isHead() || isSupervisorOf(resource.data.studentId);
+
+      // Flagging a record as a missed time-out while it is still open and
+      // its hours (plus the 15-minute clock-out grace) haven't ended. The
+      // clock-attendance function saves `blockEndsAt` on each clock-in; an
+      // app from before office hours would otherwise void an evening
+      // record the moment it came in (it knew only 7:30 AM to 5:00 PM).
+      function invalidatesTooSoon() {
+        let before = resource.data;
+        let after = request.resource.data;
+        return after.get('isInvalid', false) == true
+          && before.get('isInvalid', false) != true
+          && after.get('timeOut', '') in [null, '']
+          && before.get('blockEndsAt', null) is timestamp
+          && request.time < before.blockEndsAt + duration.value(15, 'm');
+      }
 
       function validHours() {
         let hours = request.resource.data.get('totalHours', null);
@@ -1408,6 +1424,100 @@ service cloud.firestore {
       allow delete: if mayChangeSchedule(resource.data.get('ownerId', ''));
     }
 
+    // When an office's student assistants work: `officeHours/{officeId}`
+    // (every day of the week), set by its supervisor or the Head, and a
+    // student assistant's own hours on top (`officeHours/{officeId}__{uid}`,
+    // any days; a day left out follows the office). No document means the
+    // default 7:30 AM-12:00 PM and 12:30 PM-5:00 PM. The clock-attendance
+    // function reads them with its own access to decide each clock-in.
+    //
+    // `days` maps '1' (Monday) to '7' (Sunday) to a flat list of minutes
+    // past midnight: [] (day off), [start, end] or [start1, end1, start2,
+    // end2]. Each stretch is 30 minutes to 12 hours within the day; two are
+    // at least 30 minutes apart (see validHoursDay for who checks what).
+    match /officeHours/{id} {
+      // An office's hours are for everyone; own hours only for staff and
+      // that student assistant. (Queries name the assistantId they want.)
+      allow read: if signedIn() && (
+        resource.data.assistantId == ''
+        || isStaff()
+        || resource.data.assistantId == request.auth.uid
+      );
+      allow create, update: if validOfficeHours(id)
+        && mayEditOfficeHours(request.resource.data);
+      // Back to the default (an office's) or to the office's (own hours).
+      // The student assistant need not still be in the office.
+      allow delete: if isHead()
+        || supervisorHeadsOffice(resource.data.get('officeId', ''));
+    }
+
+    function mayEditOfficeHours(d) {
+      let office = /databases/$(database)/documents/offices/$(d.officeId);
+      return exists(office)
+        && (isHead() || supervisorHeadsOffice(d.officeId))
+        && (
+          d.assistantId == ''
+            ? true
+            : d.assistantId in get(office).data.get('assistantIds', [])
+        );
+    }
+
+    function validOfficeHours(id) {
+      let d = request.resource.data;
+      let keys = [
+        'officeId', 'assistantId', 'days', 'updatedById', 'updatedByName',
+        'updatedByRole', 'updatedAt'
+      ];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.officeId is string && d.officeId != ''
+        && d.assistantId is string
+        && id == (
+          d.assistantId == '' ? d.officeId : d.officeId + '__' + d.assistantId
+        )
+        && d.updatedById == request.auth.uid
+        && d.updatedByName is string && d.updatedByName.size() <= 100
+        && d.updatedByRole in ['Head', 'Supervisor']
+        && d.updatedByRole == currentRole()
+        && d.updatedAt == request.time
+        && d.days is map
+        && validHoursWeek(d.days, d.assistantId == '');
+    }
+
+    function validHoursWeek(days, everyDay) {
+      let dayKeys = ['1', '2', '3', '4', '5', '6', '7'];
+      return days.keys().hasOnly(dayKeys)
+        && (!everyDay || days.keys().hasAll(dayKeys))
+        && validHoursDay(days.get('1', []))
+        && validHoursDay(days.get('2', []))
+        && validHoursDay(days.get('3', []))
+        && validHoursDay(days.get('4', []))
+        && validHoursDay(days.get('5', []))
+        && validHoursDay(days.get('6', []))
+        && validHoursDay(days.get('7', []));
+    }
+
+    // The shape of one day: [], [start, end] or [start1, end1, start2, end2],
+    // whole minutes. The rules cap a write at 1,000 evaluated expressions,
+    // and seven days of the full checks (0 to 1439, in order, stretches of
+    // 30 minutes to 12 hours, 30 minutes between) go past it: the app checks
+    // those before saving (blocksProblem), and clock-attendance skips a day
+    // that breaks them (it then follows the office, or the default hours).
+    function validHoursDay(day) {
+      return !(day is list)
+        ? false
+        : day.size() == 0
+        ? true
+        : day.size() == 2
+        ? (
+          day[0] is int && day[1] is int
+        )
+        : day.size() == 4
+        ? (
+          day[0] is int && day[1] is int && day[2] is int && day[3] is int
+        )
+        : false;
+    }
+
     // Each office's attendance code for the session running now, one
     // document per office. Only that office's own supervisors may read or
     // post it: anyone else who could read it could clock in without being
@@ -1424,7 +1534,20 @@ service cloud.firestore {
       allow create: if supervisorHeadsOffice(officeId) && validAttendanceQr();
       allow update: if supervisorHeadsOffice(officeId) && validAttendanceQr()
         && resource.data.get('sessionKey', '')
-          != request.resource.data.sessionKey;
+          != request.resource.data.sessionKey
+        && !oldKeyOverBlockKey();
+    }
+
+    // An app from before office hours saves `yyyyMMdd-AM`/`-PM` keys. It
+    // must not replace a code made today for a block of the office's hours
+    // (`yyyyMMdd-HHmm-HHmm`): that would break the code posted for it.
+    function oldKeyOverBlockKey() {
+      let fresh = request.resource.data.sessionKey;
+      let saved = resource.data.get('sessionKey', '');
+      return fresh.matches('^[0-9]{8}-(AM|PM)$')
+        && saved is string
+        && saved.matches('^[0-9]{8}-[0-9]{4}-[0-9]{4}$')
+        && saved.split('-')[0] == fresh.split('-')[0];
     }
 
     function validAttendanceQr() {
@@ -1433,7 +1556,7 @@ service cloud.firestore {
       return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
         && d.token is string && d.token.size() >= 40 && d.token.size() <= 200
         && d.sessionKey is string
-        && d.sessionKey.matches('^[0-9]{8}-(AM|PM)$')
+        && d.sessionKey.matches('^[0-9]{8}-((AM|PM)|[0-9]{4}-[0-9]{4})$')
         && d.officeName is string && d.officeName.size() <= 200
         && d.generatedAt == request.time;
     }
