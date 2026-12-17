@@ -667,8 +667,8 @@ service cloud.firestore {
       // A Supervisor is further limited to their own office's students.
       //
       // Hours on a record are blank (still clocked in) or between 0 and 12:
-      // a session is at most 4.5 hours, a corrected time-out a little more,
-      // and nothing a person types in should credit a day and a half. (The
+      // pay runs only inside one block of office hours, and a block is at
+      // most 12 hours, so nothing a person types in should credit more. (The
       // weekly cap itself can't be a rule: it adds up many records. The
       // app and clock-attendance both apply it.)
       allow create: if (

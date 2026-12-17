@@ -24,15 +24,23 @@ import '../../utils/web_download_stub.dart'
 /// noon, AFTERNOON one starting after; when a day's two stretches fall on
 /// the same side (an office open 1:00–3:00 PM and 4:00–6:00 PM), the
 /// second uses the other pair. Records of one stretch share its pair: the
-/// first time-in, the last time-out. A third stretch folds into its own
-/// side's pair so no time is dropped.
+/// earliest time-in, the latest time-out (whatever order they come in). A
+/// third stretch folds into its own side's pair so no time is dropped.
 @visibleForTesting
 ({String? amIn, String? amOut, String? pmIn, String? pmOut}) dtrPairsOf(
   List<AttendanceRecord> sessions,
 ) {
   String? amIn, amOut, pmIn, pmOut;
   HoursBlock? amBlock, pmBlock;
-  for (final s in sessions) {
+  int minutesOf(String? time) => parseClockMinutes(time ?? '') ?? -1;
+  String? earlier(String? a, String b) =>
+      a == null || minutesOf(b) < minutesOf(a) ? b : a;
+  // An open record (no time-out) leaves the latest one there.
+  String? later(String? a, String? b) =>
+      b == null ? a : (a == null || minutesOf(b) > minutesOf(a) ? b : a);
+  final ordered = [...sessions]
+    ..sort((a, b) => minutesOf(a.timeIn).compareTo(minutesOf(b.timeIn)));
+  for (final s in ordered) {
     final block = s.block;
     final naturalPm = block == null
         ? (parseClockMinutes(s.timeIn) ?? 0) >= 720
@@ -49,21 +57,13 @@ import '../../utils/web_download_stub.dart'
         ? !naturalPm
         : naturalPm;
     if (usePm) {
-      if (pmIn == null) {
-        pmIn = s.timeIn;
-        pmOut = s.timeOut;
-        pmBlock = block;
-      } else {
-        pmOut = s.timeOut ?? pmOut;
-      }
+      if (pmIn == null) pmBlock = block;
+      pmIn = earlier(pmIn, s.timeIn);
+      pmOut = later(pmOut, s.timeOut);
     } else {
-      if (amIn == null) {
-        amIn = s.timeIn;
-        amOut = s.timeOut;
-        amBlock = block;
-      } else {
-        amOut = s.timeOut ?? amOut;
-      }
+      if (amIn == null) amBlock = block;
+      amIn = earlier(amIn, s.timeIn);
+      amOut = later(amOut, s.timeOut);
     }
   }
   return (amIn: amIn, amOut: amOut, pmIn: pmIn, pmOut: pmOut);
@@ -1159,7 +1159,9 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
 
       // Sort sessions chronologically so AM/PM slots fill in order.
       sessions.sort(
-        (a, b) => (_hour24(a.timeIn) ?? 0).compareTo(_hour24(b.timeIn) ?? 0),
+        (a, b) => (parseClockMinutes(a.timeIn) ?? 0).compareTo(
+          parseClockMinutes(b.timeIn) ?? 0,
+        ),
       );
 
       final pairs = dtrPairsOf(sessions);
@@ -1369,22 +1371,6 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
           .any((e) => e.id.startsWith('rule_') && counts(e)),
     );
     return hasAnySchedule ? '' : 'Class Schedule';
-  }
-
-  /// Parses a "h:mm AM/PM" time string (the format produced by
-  /// [AppState.clockIn]/[AppState.clockOut]) into a 24-hour hour value, for
-  /// chronological sorting of a day's sessions.
-  int? _hour24(String time) {
-    final match = RegExp(
-      r'^(\d{1,2}):(\d{2})\s*(AM|PM)$',
-      caseSensitive: false,
-    ).firstMatch(time.trim());
-    if (match == null) return null;
-    var hour = int.parse(match.group(1)!);
-    final isPm = match.group(3)!.toUpperCase() == 'PM';
-    if (isPm && hour != 12) hour += 12;
-    if (!isPm && hour == 12) hour = 0;
-    return hour;
   }
 
   /// Builds the report data from the current form state, persisting any

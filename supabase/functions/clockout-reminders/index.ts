@@ -824,14 +824,15 @@ async function send(
   return `${response.status} ${code ?? ""} ${message}`.trim();
 }
 
-/** Saves the in-app reminder, unless the app already has (409). */
+/** Saves the in-app reminder, unless the app already has (409). Returns
+ * whether it is on file (saved now or before). */
 async function saveNotification(
   id: string,
   userId: string,
   title: string,
   message: string,
   token: string,
-) {
+): Promise<boolean> {
   const response = await fetch(
     `${documentsRoot}/notifications?documentId=${encodeURIComponent(id)}`,
     {
@@ -853,9 +854,11 @@ async function saveNotification(
     },
   );
   if (!response.ok && response.status !== 409) {
-    // The push matters more; send it anyway.
+    // The push matters more; the caller sends it anyway.
     console.error(`Could not save notification ${id} (${response.status}).`);
+    return false;
   }
+  return true;
 }
 
 // ── Email ──────────────────────────────────────────────────────────────
@@ -1241,32 +1244,45 @@ async function sendReminders(): Promise<Response> {
     const notificationId = `clockout_${record.name.split("/").pop()}`;
     // One student's failure must not stop everyone after them.
     try {
-      await saveNotification(notificationId, userId, title, body, token);
-      // Two runs see the same slot (the current one, then the one before):
-      // only the one that marks the notification pushes it.
-      const saved = await getDocument(
-        `notifications/${encodeURIComponent(notificationId)}`,
+      const stored = await saveNotification(
+        notificationId,
+        userId,
+        title,
+        body,
         token,
       );
-      if (!saved?.updateTime || saved.fields?.pushedAt) continue;
-      const claimed = await fetch(
-        `${firestoreDocUrl(documentsRoot, "notifications", notificationId)}` +
-          "?updateMask.fieldPaths=pushedAt" +
-          `&currentDocument.updateTime=${encodeURIComponent(saved.updateTime)}`,
-        {
-          method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
+      if (stored) {
+        // Two runs see the same slot (the current one, then the one
+        // before): only the one that marks the notification pushes it.
+        const saved = await getDocument(
+          `notifications/${encodeURIComponent(notificationId)}`,
+          token,
+        );
+        if (!saved?.updateTime || saved.fields?.pushedAt) continue;
+        const claimed = await fetch(
+          `${firestoreDocUrl(documentsRoot, "notifications", notificationId)}` +
+            "?updateMask.fieldPaths=pushedAt" +
+            `&currentDocument.updateTime=${encodeURIComponent(saved.updateTime)}`,
+          {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              fields: {
+                pushedAt: { timestampValue: new Date().toISOString() },
+              },
+            }),
           },
-          body: JSON.stringify({
-            fields: { pushedAt: { timestampValue: new Date().toISOString() } },
-          }),
-        },
-      );
-      if (!claimed.ok) continue; // another run has it, or it was deleted
+        );
+        if (!claimed.ok) continue; // another run has it, or it was deleted
+        emails.push({ notificationId, body, ttl: ttlSeconds });
+      }
+      // Not saved (Firestore refused it): the push matters more, so it goes
+      // out unclaimed. No email (its claim lives on the notification). The
+      // next run may push it again; the same tag replaces it on the phone.
       reminded++;
-      emails.push({ notificationId, body, ttl: ttlSeconds });
 
       for (const device of devices.filter((d) => d.userId === userId)) {
         const result = await send(device, {

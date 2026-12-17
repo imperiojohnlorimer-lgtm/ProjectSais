@@ -105,6 +105,7 @@ void main() {
           '3': [480, 490],
           '9': [480, 720],
           '4': [480, 'x'],
+          '5': 'off',
         },
       });
       expect(hours.blocksOn(1), const [
@@ -114,6 +115,8 @@ void main() {
       expect(hours.blocksOn(2), isEmpty);
       expect(hours.blocksOn(3), isNull);
       expect(hours.blocksOn(4), isNull);
+      // Not a list: follows the office, as the server reads it.
+      expect(hours.blocksOn(5), isNull);
       expect(hours.daysJson()['1'], [480, 720, 780, 1020]);
     });
   });
@@ -156,17 +159,13 @@ void main() {
       expect(parseQrSessionKey('20260928-PM')!.block, afternoon);
       expect(parseQrSessionKey('20260928'), isNull);
       expect(parseQrSessionKey('20260928-1200-0800'), isNull);
+      // Minutes past 59 aren't a time.
+      expect(parseQrSessionKey('20260928-0760-1200'), isNull);
+      expect(parseQrSessionKey('20260928-0730-1199'), isNull);
     });
   });
 
-  group('reminders', () {
-    test('30 minutes before the end, on the 5-minute run', () {
-      expect(reminderMinute(morning, 450), 690);
-      expect(reminderMinute(const HoursBlock(480, 1017), 480), 985);
-      expect(reminderMinute(morning, 690), isNull);
-      expect(reminderSlot(DateTime(2026, 9, 28), 690), '20260928-1130');
-    });
-
+  group('Philippine time', () {
     test('a Philippine minute as UTC', () {
       expect(
         philippineMomentUtc(DateTime(2026, 9, 28), 450),
@@ -311,6 +310,27 @@ void main() {
       expect(pairs.amIn, '8:00 AM');
       expect(pairs.amOut, '5:00 PM');
       expect(pairs.pmIn, isNull);
+    });
+
+    test('records of one stretch keep the first in and the last out, '
+        'whatever order they come in', () {
+      // Attendance arrives newest first.
+      final pairs = dtrPairsOf([
+        rec('1:40 PM', '3:00 PM'),
+        rec('1:05 PM', '1:20 PM'),
+      ]);
+      expect(pairs.pmIn, '1:05 PM');
+      expect(pairs.pmOut, '3:00 PM');
+      expect(pairs.amIn, isNull);
+    });
+
+    test('an open record keeps the latest time-out shown', () {
+      final pairs = dtrPairsOf([
+        rec('1:05 PM', '1:20 PM'),
+        rec('1:40 PM', null),
+      ]);
+      expect(pairs.pmIn, '1:05 PM');
+      expect(pairs.pmOut, '1:20 PM');
     });
 
     test('old records without a block go by their time-in', () {

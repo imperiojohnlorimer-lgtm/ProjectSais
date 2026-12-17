@@ -145,7 +145,11 @@ export function parseHoursDays(
   for (const [key, value] of Object.entries(raw)) {
     const day = Number(key);
     if (!Number.isInteger(day) || day < 1 || day > 7) continue;
-    const values = (value as HoursRestValue)?.arrayValue?.values ?? [];
+    // Not a list at all: the day is left out and follows the office (or
+    // the default), as the app reads it. An empty list is a day off.
+    const list = (value as HoursRestValue)?.arrayValue;
+    if (!list || typeof list !== "object") continue;
+    const values = list.values ?? [];
     if (!Array.isArray(values)) continue;
     const numbers = values.map((v: HoursRestValue) => {
       const n = Number(v?.integerValue ?? v?.doubleValue);
@@ -274,13 +278,14 @@ export function paidMinutes(
 /**
  * How late a clock-in at [minute] is for [block]: minutes past its start,
  * the start pushed back past any class (on the student's schedule, as
- * `{start, end}`) going on then. Zero when on time or early.
+ * `{start, end}`) going on then. [start] is the start it went by, for the
+ * message. Zero minutes when on time or early.
  */
 export function lateMinutes(
   block: HoursBlock,
   minute: number,
   classes: { start: number; end: number }[],
-): number {
+): { minutes: number; start: number } {
   let start = block.start;
   let moved = true;
   while (moved) {
@@ -292,7 +297,7 @@ export function lateMinutes(
       }
     }
   }
-  return Math.max(0, minute - start);
+  return { minutes: Math.max(0, minute - start), start };
 }
 
 /** The minute of the clock-out reminder for a record of [block] clocked in
@@ -330,6 +335,7 @@ export function qrKeyBlock(
       block: match[2] === "AM" ? DEFAULT_BLOCKS[0] : DEFAULT_BLOCKS[1],
     };
   }
+  if (Number(match[4]) >= 60 || Number(match[6]) >= 60) return null;
   const start = Number(match[3]) * 60 + Number(match[4]);
   const end = Number(match[5]) * 60 + Number(match[6]);
   if (!(start < end) || end > LAST_MINUTE) return null;
@@ -382,7 +388,9 @@ export type QrVerdict =
  * student's own offices ([mine]) counts. A clock-in needs the code's hours
  * to be open now; a clock-out ([clockOut]: the student has a record still
  * open within its block) takes any of today's codes for their office, so a
- * code replaced for later hours doesn't strand anyone. [otherOffice] names
+ * code replaced for later hours doesn't strand anyone, but only the code of
+ * the office the open record was clocked in at ([clockedInAt], its
+ * `officeId`; any of theirs for an older record without one). [otherOffice] names
  * the office the code belongs to when it is someone else's (looked up only
  * when it matched exactly one office), so the message can say where to
  * scan instead.
@@ -392,6 +400,7 @@ export function qrVerdict(
   mine: OfficeCode[],
   otherOffice: string | null,
   clockOut: boolean,
+  clockedInAt = "",
 ): QrVerdict {
   if (mine.length === 0) {
     return {
@@ -410,6 +419,18 @@ export function qrVerdict(
         status: 409,
         error: "That QR code was for an earlier day. Ask your supervisor " +
           "for the current one.",
+      };
+    }
+    if (clockOut && clockedInAt !== "" && match.officeId !== clockedInAt) {
+      const there = mine
+        .find((office) => office.officeId === clockedInAt)
+        ?.officeName.trim();
+      return {
+        ok: false,
+        status: 409,
+        error: "You clocked in at " +
+          (there ? there : "another office") +
+          ": scan that office's QR code to clock out.",
       };
     }
     if (clockOut || window.state === "live") {
@@ -1225,7 +1246,13 @@ Deno.serve(async (request) => {
     const otherOffice = mine.length > 0 && !matchesMine
       ? await otherOfficeNameFor(scanned, token)
       : null;
-    const verdict = qrVerdict(scanned, mine, otherOffice, Boolean(current));
+    const verdict = qrVerdict(
+      scanned,
+      mine,
+      otherOffice,
+      Boolean(current),
+      clockedInAt,
+    );
     if (!verdict.ok) {
       return json({ error: verdict.error }, verdict.status);
     }
@@ -1442,7 +1469,10 @@ Deno.serve(async (request) => {
       intField(doc, "blockStart") === block.start &&
       intField(doc, "blockEnd") === block.end
     );
-    const late = firstOfBlock ? lateMinutes(block, minute, classes) : 0;
+    const lateness = firstOfBlock
+      ? lateMinutes(block, minute, classes)
+      : { minutes: 0, start: block.start };
+    const late = lateness.minutes;
     const remindAt = reminderMinute(block, minute);
 
     const fields: Record<string, unknown> = {
@@ -1499,7 +1529,10 @@ Deno.serve(async (request) => {
     if (late > 0) {
       notes.push(
         `Clocked in, ${late} minute${late === 1 ? "" : "s"} late (your ` +
-          `hours start at ${clockLabel(block.start)}).`,
+          (lateness.start === block.start
+            ? `hours start at ${clockLabel(block.start)}).`
+            : `hours start at ${clockLabel(lateness.start)}, after ` +
+              "your class)."),
       );
     }
     if (missedTimeOut) {

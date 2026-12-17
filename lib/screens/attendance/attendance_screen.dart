@@ -2455,9 +2455,12 @@ class _MyHoursNote extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Your hours today: ${hoursSummary(hours.blocks)}'
-              '${hours.source == 'own' ? ' (your own)' : ''}. You can clock '
-              'in from 15 minutes before they start.',
+              hours.blocks.isEmpty
+                  ? 'Your hours today: Day off'
+                        '${hours.source == 'own' ? ' (your own)' : ''}.'
+                  : 'Your hours today: ${hoursSummary(hours.blocks)}'
+                        '${hours.source == 'own' ? ' (your own)' : ''}. You '
+                        'can clock in from 15 minutes before they start.',
               style: const TextStyle(fontSize: 11.5, color: AppTheme.slate500),
             ),
           ),

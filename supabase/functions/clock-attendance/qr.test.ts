@@ -152,3 +152,25 @@ test("an office saved without a name still gets a sensible message", () => {
     "That QR code is for Registrar. Scan the one posted in your own office.",
   );
 });
+
+test("a clock-out takes only the code of the office it clocked in at", () => {
+  const both = [
+    office("o1", "Library", "CODE1"),
+    office("o2", "Clinic", "CODE2"),
+  ];
+  assert.deepEqual(qrVerdict("CODE1", both, null, true, "o1"), {
+    ok: true,
+    officeId: "o1",
+  });
+  const v = qrVerdict("CODE2", both, null, true, "o1");
+  assert.equal(v.ok, false);
+  assert.equal(v.status, 409);
+  assert.equal(
+    v.error,
+    "You clocked in at Library: scan that office's QR code to clock out.",
+  );
+  // An older open record saved without an office takes any of theirs.
+  assert.equal(qrVerdict("CODE2", both, null, true, "").ok, true);
+  // A clock-in is not tied to an office.
+  assert.equal(qrVerdict("CODE2", both, null, false, "o1").ok, true);
+});

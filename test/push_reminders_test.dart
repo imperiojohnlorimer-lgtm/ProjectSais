@@ -406,6 +406,39 @@ void main() {
 
       expect(find.text('Clock-out reminders'), findsNothing);
     });
+
+    const library = Office(
+      id: 'o1',
+      name: 'Library',
+      code: 'LIB',
+      assistantIds: ['sa1'],
+      assistantNames: ['Sara Assistant'],
+    );
+
+    testWidgets('says when clock-in opens', (tester) async {
+      state.offices = [library];
+      await pumpPage(tester);
+      expect(
+        find.textContaining('can clock in from 15 minutes before'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('says only "Day off" on a day off', (tester) async {
+      state.offices = [library];
+      state.officeHours = [
+        OfficeHours(
+          officeId: 'o1',
+          days: {for (var d = 1; d <= 7; d++) d: const <HoursBlock>[]},
+        ),
+      ];
+      await pumpPage(tester);
+      expect(find.text('Your hours today: Day off.'), findsOneWidget);
+      expect(
+        find.textContaining('can clock in from 15 minutes before'),
+        findsNothing,
+      );
+    });
   });
 
   group('Notifications page', () {

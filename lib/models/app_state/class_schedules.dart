@@ -104,9 +104,12 @@ extension AppStateClassSchedules on AppState {
   }
 
   /// Where [record]'s hours stop if it is closed at [timeOut] (`10:00 AM`):
-  /// at the first class on the student's schedule the session runs into,
-  /// as at a scan. Null when it runs into none, or the schedule can't be
-  /// read.
+  /// at the first class on the student's schedule the paid stretch runs
+  /// into, as at a scan. The paid stretch is the part inside the record's
+  /// block (from max(time-in, block start) to min(time-out, block end)),
+  /// the same stretch clock-attendance checks: a class during the early
+  /// clock-in or the clock-out grace cuts nothing. Null when it runs into
+  /// none, or the schedule can't be read.
   Future<({RecurringScheduleRule meeting, int at})?> manualTimeOutClassCut(
     AttendanceRecord record,
     String timeOut,
@@ -118,9 +121,13 @@ extension AppStateClassSchedules on AppState {
     if (account == null || day == null || start == null || end == null) {
       return null;
     }
+    final block = record.block;
+    final from = block == null || start > block.start ? start : block.start;
+    final to = block == null || end < block.end ? end : block.end;
+    if (to <= from) return null;
     final classes = await classesOf(account, day);
     if (classes == null) return null;
-    return classCut(classes, start, end);
+    return classCut(classes, from, to);
   }
 
   /// Sends the signed-in Student Assistant's new class schedule to the Head.

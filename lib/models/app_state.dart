@@ -6122,7 +6122,7 @@ class AppState extends ChangeNotifier {
     final edit = _attendanceEdit(
       !classCutShort
           ? 'Time-out recorded at $timeOut'
-          : cut!.at == inMinute
+          : cut!.at == from
           ? 'Time-out recorded at $timeOut; no hours counted: the time-in '
                 'was during class (${cut.meeting.label})'
           : 'Time-out recorded at $timeOut; hours counted until class at '

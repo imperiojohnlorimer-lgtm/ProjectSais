@@ -162,12 +162,6 @@ class OfficeHours {
   static String idFor(String officeId, [String assistantId = '']) =>
       assistantId.isEmpty ? officeId : '${officeId}__$assistantId';
 
-  /// The default hours as an office document, every day.
-  static OfficeHours defaultsFor(String officeId) => OfficeHours(
-    officeId: officeId,
-    days: {for (var d = 1; d <= 7; d++) d: defaultHoursBlocks},
-  );
-
   /// [weekday]'s blocks, or null when this document doesn't set that day.
   List<HoursBlock>? blocksOn(int weekday) => days[weekday];
 
@@ -303,6 +297,9 @@ String qrSessionKey(DateTime day, HoursBlock block) =>
       block: half == 'AM' ? defaultHoursBlocks[0] : defaultHoursBlocks[1],
     );
   }
+  if (int.parse(match.group(4)!) >= 60 || int.parse(match.group(6)!) >= 60) {
+    return null;
+  }
   final start = int.parse(match.group(3)!) * 60 + int.parse(match.group(4)!);
   final end = int.parse(match.group(5)!) * 60 + int.parse(match.group(6)!);
   if (start >= end || end > lastMinuteOfDay) return null;
@@ -311,19 +308,6 @@ String qrSessionKey(DateTime day, HoursBlock block) =>
 
 /// `yyyyMMdd` for [day].
 String qrDayKey(DateTime day) => _yyyymmdd(day);
-
-/// The minute of [block]'s clock-out reminder for a record clocked in at
-/// [timeIn]: 30 minutes before the end, rounded down to the 5-minute run of
-/// the reminder job. Null when the clock-in came at or after that point.
-int? reminderMinute(HoursBlock block, int timeIn) {
-  final at = block.end - 30;
-  if (timeIn >= at) return null;
-  return at - at % 5;
-}
-
-/// `yyyyMMdd-HHmm`: the reminder job's slot for [minute] on [day].
-String reminderSlot(DateTime day, int minute) =>
-    '${_yyyymmdd(day)}-${_hhmm(minute)}';
 
 /// The UTC moment [minute] past midnight, Philippine time, on [day] (whose
 /// year, month and day are read as a Philippine date).

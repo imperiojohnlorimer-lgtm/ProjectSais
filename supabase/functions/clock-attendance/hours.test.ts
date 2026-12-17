@@ -96,6 +96,24 @@ test("reads an officeHours document, skipping a day that breaks the rules", () =
   assert.equal(parseHoursDays(undefined).size, 0);
 });
 
+test("a day that isn't a list follows the office, as in the app", () => {
+  const days = parseHoursDays({
+    days: {
+      mapValue: {
+        fields: {
+          "1": { stringValue: "off" },
+          "2": { nullValue: null },
+          "3": { arrayValue: {} },
+        },
+      },
+    },
+  });
+  assert.equal(days.has(1), false);
+  assert.equal(days.has(2), false);
+  // An empty list is a day off.
+  assert.deepEqual(days.get(3), []);
+});
+
 test("own hours beat the office's, which beat the default", () => {
   const office = parseHoursDays(doc({ "1": [at(18), at(22)], "2": [] }));
   const own = parseHoursDays(doc({ "1": [at(19), at(21)] }));
@@ -169,15 +187,25 @@ test("pay runs only inside the block", () => {
 });
 
 test("late from the block's start, unless a class was going on", () => {
-  assert.equal(lateMinutes(night, at(18, 12), []), 12);
-  assert.equal(lateMinutes(night, at(17, 50), []), 0);
-  // A class until 6:30 PM: the hours really start then.
-  assert.equal(lateMinutes(night, at(18, 35), [b(at(17), at(18, 30))]), 5);
-  assert.equal(lateMinutes(night, at(18, 20), [b(at(17), at(18, 30))]), 0);
-  // Back-to-back classes push it further.
+  assert.deepEqual(lateMinutes(night, at(18, 12), []), {
+    minutes: 12,
+    start: at(18),
+  });
+  assert.equal(lateMinutes(night, at(17, 50), []).minutes, 0);
+  // A class until 6:30 PM: the hours really start then, and the message
+  // names that start.
+  assert.deepEqual(lateMinutes(night, at(18, 35), [b(at(17), at(18, 30))]), {
+    minutes: 5,
+    start: at(18, 30),
+  });
   assert.equal(
+    lateMinutes(night, at(18, 20), [b(at(17), at(18, 30))]).minutes,
+    0,
+  );
+  // Back-to-back classes push it further.
+  assert.deepEqual(
     lateMinutes(night, at(19, 40), [b(at(17), at(18, 30)), b(at(18, 30), at(19, 30))]),
-    10,
+    { minutes: 10, start: at(19, 30) },
   );
 });
 
@@ -201,6 +229,9 @@ test("QR keys name the day and the block; old AM/PM keys the default blocks", ()
   });
   assert.deepEqual(qrKeyBlock("20261217-PM")?.block, DEFAULT_BLOCKS[1]);
   assert.equal(qrKeyBlock("20261217-2200-1800"), null);
+  // Minutes past 59 aren't a time.
+  assert.equal(qrKeyBlock("20261217-0760-1200"), null);
+  assert.equal(qrKeyBlock("20261217-0730-1199"), null);
   assert.equal(qrKeyBlock("junk"), null);
   assert.equal(qrKeyBlock(null), null);
 });

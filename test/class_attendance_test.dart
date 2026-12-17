@@ -328,6 +328,28 @@ void main() {
       expect(saved.containsKey('hoursBeforeClassCut'), isFalse);
     });
 
+    test('a class during the early clock-in cuts nothing', () async {
+      // Hours from 9:00 AM; clocked in at 8:50, while IT 401 (7:30–9:00)
+      // was still on. Pay starts at 9:00, after the class: as the server
+      // decides it, the class doesn't cut the stretch.
+      state.attendance = [
+        AttendanceRecord(
+          id: 'r1',
+          studentName: 'Ana Reyes',
+          studentId: 'ana',
+          date: 'Nov 27, 2026',
+          timeIn: '8:50 AM',
+          blockStart: 540,
+          blockEnd: 720,
+        ),
+      ];
+      expect(await state.setManualTimeOut('r1', '11:00 AM'), isTrue);
+      final saved = store.attendanceUpdates['r1']!;
+      expect(saved['totalHours'], 2.0);
+      expect(saved.containsKey('hoursBeforeClassCut'), isFalse);
+      expect(saved['hoursBeforeBlockClip'], closeTo(2 + 10 / 60, 0.01));
+    });
+
     test('a record saved by name finds its student', () async {
       state.attendance = [open('12:30 PM', studentId: null)];
       expect(await state.setManualTimeOut('r1', '2:00 PM'), isTrue);
