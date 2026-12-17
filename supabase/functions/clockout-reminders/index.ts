@@ -16,9 +16,9 @@
 //    anyone): it says what kind of update it is and links to SAIS. See
 //    "email rules" below. Also a "Send a test email" for the caller.
 //
-// A Supabase cron job calls this at 11:30 AM and 4:30 PM Philippine time,
-// 30 minutes before each attendance session ends (see schedule.sql). It
-// finds the student assistants still clocked in to that session and sends
+// A Supabase cron job calls this every 5 minutes (see schedule.sql). It
+// finds the student assistants still clocked in whose hours (their office's,
+// or their own) end in about 30 minutes (the record's remindSlot) and sends
 // each of their devices a notification through Firebase Cloud Messaging,
 // so the reminder reaches a phone with SAIS closed. It also saves the
 // in-app notification under the id the app gives it (AppState
@@ -483,75 +483,72 @@ export async function deliverEmail(
 // reminders.test.ts runs this region on its own, so it must not use
 // anything from the rest of this file. (It stays in this file so the
 // function deploys as a single index.ts, as the dashboard editor needs.)
+//
+// Each office sets its own hours, so the reminder goes by the record:
+// clock-attendance saves on every clock-in the 5-minute slot its reminder
+// is due in (`remindSlot`, `yyyyMMdd-HHmm`, 30 minutes before the block
+// ends), and this job runs every 5 minutes for the records of the slot just
+// reached (and the one before, should a run have been missed).
 
-// The two daily sessions, in minutes past midnight. These mirror
-// clock-attendance and AppState — keep them in step.
-export const MORNING_START = 7 * 60 + 30; // 7:30 AM
-export const MORNING_END = 12 * 60; // 12:00 PM
-export const AFTERNOON_START = 12 * 60 + 30; // 12:30 PM
-export const AFTERNOON_END = 17 * 60; // 5:00 PM
-
-/** How long before a session ends the reminder goes out
+/** How long before a block ends the reminder goes out
  * (AppState.clockOutReminderLead). */
 export const LEAD_MINUTES = 30;
 
-export type SessionHalf = "AM" | "PM";
+/** How long after a block ends a clock-out still counts (clock-attendance's
+ * CLOCK_OUT_GRACE). */
+export const REMINDER_GRACE = 15;
 
-/** Minutes past midnight for a `2:36 PM`-style time, or null. */
-export function parseTimeMinutes(value: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec((value ?? "").trim());
-  if (!match) return null;
-  let hour = parseInt(match[1], 10) % 12;
-  if (match[3].toUpperCase() === "PM") hour += 12;
-  return hour * 60 + parseInt(match[2], 10);
+function slotDay(instantMs: number): { key: string; minute: number } {
+  // Philippine wall clock, from UTC.
+  const shifted = new Date(instantMs + 8 * 60 * 60000);
+  const key = String(shifted.getUTCFullYear()).padStart(4, "0") +
+    String(shifted.getUTCMonth() + 1).padStart(2, "0") +
+    String(shifted.getUTCDate()).padStart(2, "0");
+  return { key, minute: shifted.getUTCHours() * 60 + shifted.getUTCMinutes() };
 }
 
-/** The session [minutes] past midnight falls in, or null outside both. */
-export function sessionHalf(minutes: number): SessionHalf | null {
-  if (minutes >= MORNING_START && minutes <= MORNING_END) return "AM";
-  if (minutes >= AFTERNOON_START && minutes <= AFTERNOON_END) return "PM";
-  return null;
+/** `yyyyMMdd-HHmm` for the 5-minute slot [instantMs] falls in. */
+export function slotKeyAt(instantMs: number): string {
+  const { key, minute } = slotDay(instantMs);
+  const slot = minute - (minute % 5);
+  return `${key}-${String(Math.floor(slot / 60)).padStart(2, "0")}` +
+    String(slot % 60).padStart(2, "0");
 }
 
-/** The session that ends within [LEAD_MINUTES] of [minutes] past
- * midnight, or null. */
-export function endingSession(minutes: number): SessionHalf | null {
-  if (minutes >= MORNING_END - LEAD_MINUTES && minutes < MORNING_END) {
-    return "AM";
-  }
-  if (minutes >= AFTERNOON_END - LEAD_MINUTES && minutes < AFTERNOON_END) {
-    return "PM";
-  }
-  return null;
+/** The slots a run at [instantMs] reminds: the current one and the one
+ * before (across midnight too). */
+export function slotsToCheck(instantMs: number): string[] {
+  return [slotKeyAt(instantMs), slotKeyAt(instantMs - 5 * 60000)];
 }
 
-/**
- * Whether a record timed in at [timeIn] is reminded as [half] ends: it
- * belongs to that session and was opened before the reminder went out.
- * Mirrors AppState.clockOutReminderTime.
- */
-export function isDue(timeIn: string, half: SessionHalf): boolean {
-  const minutes = parseTimeMinutes(timeIn);
-  if (minutes === null || sessionHalf(minutes) !== half) return false;
-  const end = half === "AM" ? MORNING_END : AFTERNOON_END;
-  return minutes < end - LEAD_MINUTES;
+/** `9:00 AM` for minutes past midnight. */
+export function reminderClock(minutes: number): string {
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  const shown = hour % 12 === 0 ? 12 : hour % 12;
+  return `${shown}:${String(minute).padStart(2, "0")} ${
+    hour < 12 ? "AM" : "PM"
+  }`;
 }
 
-/** The reminder's text, worded as AppState words it. */
-export function reminderMessage(half: SessionHalf): string {
-  const [session, end] = half === "AM"
-    ? ["morning", "12:00 PM"]
-    : ["afternoon", "5:00 PM"];
-  return `Your ${session} session ends at ${end}. Scan the attendance QR ` +
-    "code to clock out before then, or this session won't count toward " +
-    "your hours.";
+/** The reminder's text for hours ending at [endMinute], worded as AppState
+ * words it. */
+export function reminderMessage(endMinute: number): string {
+  return `Your hours end at ${reminderClock(endMinute)}. Scan the ` +
+    "attendance QR code to clock out by then, or this stretch won't count " +
+    "toward your hours.";
+}
+
+/** Seconds from [instantMs] until a record of hours ending at
+ * [endMinute] (Philippine time, today) can no longer be clocked out of:
+ * how long a phone that's offline is still worth reaching. At least 60. */
+export function reminderTtlSeconds(instantMs: number, endMinute: number): number {
+  const { minute } = slotDay(instantMs);
+  const second = new Date(instantMs).getUTCSeconds();
+  const graceEnd = Math.min(endMinute + REMINDER_GRACE, 23 * 60 + 59);
+  return Math.max(60, graceEnd * 60 - (minute * 60 + second));
 }
 // #endregion reminder rules
-
-const MONTHS = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
 
 type WallClock = {
   year: number;
@@ -596,11 +593,6 @@ function wallClock(instant: Date): WallClock {
     minute: shifted.getUTCMinutes(),
     second: shifted.getUTCSeconds(),
   };
-}
-
-/** `Sep 21, 2026`, the shape attendance records store. */
-function formattedDate(wc: WallClock) {
-  return `${MONTHS[wc.month]} ${wc.day}, ${wc.year}`;
 }
 
 /** Compares secrets in time that doesn't depend on where they differ. */
@@ -1195,64 +1187,86 @@ function emailNotification(
   return deliverEmail(deps, about ? "clockout" : "other", maxAgeMs);
 }
 
-/** The cron job's run: remind everyone still clocked in to the session
- * that ends in under [LEAD_MINUTES]. */
+/** The cron job's run (every 5 minutes): remind everyone still clocked in
+ * whose hours end in about [LEAD_MINUTES], each record once. */
 async function sendReminders(): Promise<Response> {
-  const wc = wallClock(new Date());
-  const minutes = wc.hour * 60 + wc.minute;
-  const half = endingSession(minutes);
-  if (!half) {
-    return json({ skipped: "No session ends within the next 30 minutes." });
-  }
+  const instant = Date.now();
+  const slots = slotsToCheck(instant);
 
   const token = await googleToken();
-  const today = await runQuery({
+  const listed = await runQuery({
     from: [{ collectionId: "attendance" }],
     where: {
       fieldFilter: {
-        field: { fieldPath: "date" },
-        op: "EQUAL",
-        value: { stringValue: formattedDate(wc) },
+        field: { fieldPath: "remindSlot" },
+        op: "IN",
+        value: {
+          arrayValue: { values: slots.map((s) => ({ stringValue: s })) },
+        },
       },
     },
   }, token);
-  const open = today.filter((doc) => {
+  const open = listed.filter((doc) => {
     const f = doc.fields ?? {};
     return !f.timeOut?.stringValue &&
       f.isArchived?.booleanValue !== true &&
       f.isInvalid?.booleanValue !== true &&
       Boolean(f.studentId?.stringValue) &&
-      isDue(f.timeIn?.stringValue ?? "", half);
+      Number.isInteger(Number(f.blockEnd?.integerValue));
   });
   const active = await activeUsers(
     [...new Set(open.map((d) => d.fields!.studentId!.stringValue!))],
     token,
   );
   const due = open.filter((d) => active.has(d.fields!.studentId!.stringValue!));
-  if (due.length === 0) return json({ reminded: 0, sent: 0 });
+  if (due.length === 0) return json({ reminded: 0, sent: 0, slots });
 
   const title = "Time to Clock Out";
-  const body = reminderMessage(half);
-  const endMinutes = half === "AM" ? MORNING_END : AFTERNOON_END;
-  // A phone that's offline until after the session ends doesn't need it.
-  const ttlSeconds = Math.max(
-    60,
-    endMinutes * 60 - (minutes * 60 + wc.second),
-  );
-
   const userIds = [...new Set(due.map((d) => d.fields!.studentId!.stringValue!))];
   const devices = await devicesOf(userIds, token);
 
   let sent = 0;
   let gone = 0;
   let emailsSent = 0;
+  let reminded = 0;
   const errors: string[] = [];
+  const emails: { notificationId: string; body: string; ttl: number }[] = [];
   for (const record of due) {
     const userId = record.fields!.studentId!.stringValue!;
+    const endMinute = Number(record.fields!.blockEnd!.integerValue);
+    const body = reminderMessage(endMinute);
+    // A phone that's offline until the record can't be closed any more
+    // doesn't need it.
+    const ttlSeconds = reminderTtlSeconds(instant, endMinute);
     const notificationId = `clockout_${record.name.split("/").pop()}`;
     // One student's failure must not stop everyone after them.
     try {
       await saveNotification(notificationId, userId, title, body, token);
+      // Two runs see the same slot (the current one, then the one before):
+      // only the one that marks the notification pushes it.
+      const saved = await getDocument(
+        `notifications/${encodeURIComponent(notificationId)}`,
+        token,
+      );
+      if (!saved?.updateTime || saved.fields?.pushedAt) continue;
+      const claimed = await fetch(
+        `${firestoreDocUrl(documentsRoot, "notifications", notificationId)}` +
+          "?updateMask.fieldPaths=pushedAt" +
+          `&currentDocument.updateTime=${encodeURIComponent(saved.updateTime)}`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            fields: { pushedAt: { timestampValue: new Date().toISOString() } },
+          }),
+        },
+      );
+      if (!claimed.ok) continue; // another run has it, or it was deleted
+      reminded++;
+      emails.push({ notificationId, body, ttl: ttlSeconds });
 
       for (const device of devices.filter((d) => d.userId === userId)) {
         const result = await send(device, {
@@ -1279,17 +1293,16 @@ async function sendReminders(): Promise<Response> {
   // function's own, from attendance.
   const emailStarted = Date.now();
   await runPool(
-    due,
+    emails,
     EMAIL_CONCURRENCY,
-    async (record) => {
-      const notificationId = `clockout_${record.name.split("/").pop()}`;
+    async ({ notificationId, body, ttl }) => {
       try {
         const emailed = await emailNotification(
           notificationId,
           `${appUrl}attendance`,
           token,
           { subject: "SAIS: time to clock out", sentence: body },
-          ttlSeconds * 1000,
+          ttl * 1000,
         );
         if (emailed === "sent") emailsSent++;
       } catch (error) {
@@ -1300,7 +1313,7 @@ async function sendReminders(): Promise<Response> {
   );
   if (errors.length) console.error("Some reminders failed:", errors);
   return json({
-    reminded: due.length,
+    reminded,
     sent,
     emailed: emailsSent,
     removedDevices: gone,

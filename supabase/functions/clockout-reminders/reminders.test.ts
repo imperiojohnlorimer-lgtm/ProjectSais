@@ -12,48 +12,57 @@ const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 const start = source.indexOf("// #region reminder rules");
 const end = source.indexOf("// #endregion reminder rules");
 assert.ok(start >= 0 && end > start, "index.ts lost its reminder rules region");
-const { endingSession, isDue, reminderMessage } = await import(
-  "data:text/javascript," +
-    encodeURIComponent(stripTypeScriptTypes(source.slice(start, end)))
-);
+const { slotKeyAt, slotsToCheck, reminderMessage, reminderTtlSeconds } =
+  await import(
+    "data:text/javascript," +
+      encodeURIComponent(stripTypeScriptTypes(source.slice(start, end)))
+  );
 
-const at = (hour: number, minute: number) => hour * 60 + minute;
+/** The UTC instant of a Philippine wall-clock time. */
+const manila = (
+  y: number,
+  mo: number,
+  d: number,
+  h: number,
+  mi: number,
+  s = 0,
+) => Date.UTC(y, mo - 1, d, h - 8, mi, s);
 
-test("runs only in the last 30 minutes of a session", () => {
-  assert.equal(endingSession(at(11, 29)), null);
-  assert.equal(endingSession(at(11, 30)), "AM");
-  assert.equal(endingSession(at(11, 59)), "AM");
-  assert.equal(endingSession(at(12, 0)), null);
-  assert.equal(endingSession(at(16, 29)), null);
-  assert.equal(endingSession(at(16, 30)), "PM");
-  assert.equal(endingSession(at(16, 59)), "PM");
-  assert.equal(endingSession(at(17, 0)), null);
+test("the slot is the Philippine day and the 5-minute mark", () => {
+  assert.equal(slotKeyAt(manila(2026, 12, 17, 21, 30)), "20261217-2130");
+  assert.equal(slotKeyAt(manila(2026, 12, 17, 21, 34, 59)), "20261217-2130");
+  assert.equal(slotKeyAt(manila(2026, 12, 17, 7, 5)), "20261217-0705");
+  // 7:30 AM in Manila is still the day before in UTC.
+  assert.equal(slotKeyAt(manila(2026, 12, 18, 7, 30)), "20261218-0730");
 });
 
-test("reminds a record clocked in to the ending session before 30 minutes " +
-  "to go", () => {
-  assert.equal(isDue("8:05 AM", "AM"), true);
-  assert.equal(isDue("11:29 AM", "AM"), true);
-  assert.equal(isDue("12:45 PM", "PM"), true);
-  assert.equal(isDue("4:29 PM", "PM"), true);
-});
-
-test("leaves out a later clock-in, another session's record, or an " +
-  "unreadable time", () => {
-  assert.equal(isDue("11:30 AM", "AM"), false);
-  assert.equal(isDue("11:45 AM", "AM"), false);
-  assert.equal(isDue("4:30 PM", "PM"), false);
-  assert.equal(isDue("8:05 AM", "PM"), false);
-  assert.equal(isDue("1:00 PM", "AM"), false);
-  assert.equal(isDue("soon", "AM"), false);
+test("a run checks its slot and the one before, across midnight too", () => {
+  assert.deepEqual(slotsToCheck(manila(2026, 12, 17, 11, 31)), [
+    "20261217-1130",
+    "20261217-1125",
+  ]);
+  assert.deepEqual(slotsToCheck(manila(2026, 12, 18, 0, 1)), [
+    "20261218-0000",
+    "20261217-2355",
+  ]);
 });
 
 test("words the reminder as the app does", () => {
   assert.equal(
-    reminderMessage("AM"),
-    "Your morning session ends at 12:00 PM. Scan the attendance QR code " +
-      "to clock out before then, or this session won't count toward your " +
-      "hours.",
+    reminderMessage(12 * 60),
+    "Your hours end at 12:00 PM. Scan the attendance QR code to clock out " +
+      "by then, or this stretch won't count toward your hours.",
   );
-  assert.match(reminderMessage("PM"), /^Your afternoon session ends at 5:00 PM\./);
+  assert.match(reminderMessage(22 * 60), /^Your hours end at 10:00 PM\./);
+});
+
+test("a push lives until the clock-out grace runs out", () => {
+  // Hours end at 10:00 PM: a clock-out counts until 10:15 PM.
+  assert.equal(reminderTtlSeconds(manila(2026, 12, 17, 21, 30), 22 * 60), 45 * 60);
+  // Never past 11:59 PM, never under a minute.
+  assert.equal(
+    reminderTtlSeconds(manila(2026, 12, 17, 23, 20), 23 * 60 + 50),
+    39 * 60,
+  );
+  assert.equal(reminderTtlSeconds(manila(2026, 12, 17, 23, 59), 23 * 60), 60);
 });

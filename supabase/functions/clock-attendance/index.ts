@@ -45,19 +45,40 @@ const documentsRoot =
 // enough to clock in outside the allowed window.
 const TZ_OFFSET_MINUTES = 8 * 60;
 
-// #region session rules
-// sessions.test.ts runs this region on its own, so it must not use
-// anything from the rest of this file. (It stays in this file so the
-// function deploys as a single index.ts, as the dashboard editor needs.)
+// #region hours rules
+// hours.test.ts runs this region on its own, so it must not use anything
+// from the rest of this file. (It stays in this file so the function
+// deploys as a single index.ts, as the dashboard editor needs.)
+//
+// When a student assistant may work is set per office by its supervisor
+// (or the Head): `officeHours/{officeId}`, every day of the week, and on
+// top of that a student assistant's own hours, `officeHours/{officeId}__{uid}`
+// (any days; a day left out follows the office). No document means the
+// default hours below, every day. Each day has at most two blocks. These
+// mirror lib/models/office_hours.dart: keep them in step.
 
-// The two daily sessions, in minutes past midnight. These mirror the
-// windows in AppState — keep them in step.
-export const MORNING_START = 7 * 60 + 30; // 7:30 AM
-export const MORNING_END = 12 * 60; // 12:00 PM
-export const AFTERNOON_START = 12 * 60 + 30; // 12:30 PM
-export const AFTERNOON_END = 17 * 60; // 5:00 PM
+/** One stretch of work, in minutes past midnight (Philippine time). */
+export type HoursBlock = { start: number; end: number };
 
-export type SessionHalf = "AM" | "PM";
+/** 7:30 AM–12:00 PM and 12:30 PM–5:00 PM, the hours before offices set
+ * their own. */
+export const DEFAULT_BLOCKS: HoursBlock[] = [
+  { start: 450, end: 720 },
+  { start: 750, end: 1020 },
+];
+
+/** How early before a block a clock-in is taken (pay starts at the
+ * block's start). */
+export const EARLY_MINUTES = 15;
+
+/** How long after a block ends a clock-out still closes its record (pay
+ * stops at the block's end). */
+export const CLOCK_OUT_GRACE = 15;
+
+/** Nothing runs past midnight. */
+export const LAST_MINUTE = 23 * 60 + 59;
+
+export type HoursSource = "own" | "office" | "default";
 
 /** Minutes past midnight for a `2:36 PM`-style time, or null. */
 export function parseTimeMinutes(value: string): number | null {
@@ -68,52 +89,286 @@ export function parseTimeMinutes(value: string): number | null {
   return hour * 60 + parseInt(match[2], 10);
 }
 
-/** The session [minutes] past midnight falls in, or null outside both. */
-export function sessionHalf(minutes: number): SessionHalf | null {
-  if (minutes >= MORNING_START && minutes <= MORNING_END) return "AM";
-  if (minutes >= AFTERNOON_START && minutes <= AFTERNOON_END) return "PM";
-  return null;
+/** `9:00 AM` for minutes past midnight. */
+export function clockLabel(minutes: number): string {
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  const shown = hour % 12 === 0 ? 12 : hour % 12;
+  return `${shown}:${String(minute).padStart(2, "0")} ${
+    hour < 12 ? "AM" : "PM"
+  }`;
 }
 
-export type OpenRecord = { timeIn: string; isInvalid: boolean };
+/** `7:30 AM–12:00 PM`. */
+export function blockLabel(block: HoursBlock): string {
+  return `${clockLabel(block.start)}–${clockLabel(block.end)}`;
+}
+
+/** When clock-in opens for [block]. */
+export function blockOpensAt(block: HoursBlock): number {
+  return Math.max(0, block.start - EARLY_MINUTES);
+}
+
+/** The last minute a clock-out still closes a record of [block]. */
+export function blockGraceEnd(block: HoursBlock): number {
+  return Math.min(block.end + CLOCK_OUT_GRACE, LAST_MINUTE);
+}
+
+/** Whether one day's [blocks] follow the rules the app and the Firestore
+ * rules hold them to: at most two, each 30 minutes to 12 hours within the
+ * day, in order, 30 minutes or more apart. */
+export function validBlocks(blocks: HoursBlock[]): boolean {
+  if (blocks.length > 2) return false;
+  for (const b of blocks) {
+    if (!Number.isInteger(b.start) || !Number.isInteger(b.end)) return false;
+    if (b.start < 0 || b.end > LAST_MINUTE || b.start >= b.end) return false;
+    if (b.end - b.start < 30 || b.end - b.start > 720) return false;
+  }
+  return blocks.length < 2 || blocks[1].start - blocks[0].end >= 30;
+}
+
+// deno-lint-ignore no-explicit-any
+type HoursRestValue = any;
 
 /**
- * Sorts today's still-clocked-in records into the one a scan in [current]
- * clocks out of, and the rest.
+ * The days an `officeHours` document's REST fields set, Monday = 1: each a
+ * flat list `[start1, end1, start2, end2]`. A day that can't be read or
+ * breaks the rules is left out (it then follows the office, or the
+ * default), and so is a document with no `days` at all.
+ */
+export function parseHoursDays(
+  fields: Record<string, HoursRestValue> | undefined,
+): Map<number, HoursBlock[]> {
+  const days = new Map<number, HoursBlock[]>();
+  const raw = fields?.days?.mapValue?.fields;
+  if (!raw || typeof raw !== "object") return days;
+  for (const [key, value] of Object.entries(raw)) {
+    const day = Number(key);
+    if (!Number.isInteger(day) || day < 1 || day > 7) continue;
+    const values = (value as HoursRestValue)?.arrayValue?.values ?? [];
+    if (!Array.isArray(values)) continue;
+    const numbers = values.map((v: HoursRestValue) => {
+      const n = Number(v?.integerValue ?? v?.doubleValue);
+      return Number.isInteger(n) ? n : null;
+    });
+    if (numbers.some((n: number | null) => n === null) || numbers.length % 2) {
+      continue;
+    }
+    const blocks: HoursBlock[] = [];
+    for (let i = 0; i < numbers.length; i += 2) {
+      blocks.push({ start: numbers[i]!, end: numbers[i + 1]! });
+    }
+    if (!validBlocks(blocks)) continue;
+    days.set(day, blocks);
+  }
+  return days;
+}
+
+/** The hours on [weekday]: the student assistant's own when they set
+ * that day, else the office's, else the default. */
+export function resolveBlocks(
+  own: Map<number, HoursBlock[]> | null,
+  office: Map<number, HoursBlock[]> | null,
+  weekday: number,
+): { blocks: HoursBlock[]; source: HoursSource } {
+  const mine = own?.get(weekday);
+  if (mine) return { blocks: mine, source: "own" };
+  const theirs = office?.get(weekday);
+  if (theirs) return { blocks: theirs, source: "office" };
+  return { blocks: DEFAULT_BLOCKS, source: "default" };
+}
+
+/** The block a clock-in at [minute] falls in: opened (up to
+ * EARLY_MINUTES early) and not yet ended. Of two, the later start. */
+export function blockForClockIn(
+  blocks: HoursBlock[],
+  minute: number,
+): HoursBlock | null {
+  let found: HoursBlock | null = null;
+  for (const b of blocks) {
+    if (blockOpensAt(b) <= minute && minute < b.end) {
+      if (found === null || b.start > found.start) found = b;
+    }
+  }
+  return found;
+}
+
+/** A record from before office hours: its block from its time-in, as the
+ * old sessions went (up to 12:00 PM the morning, else the afternoon). */
+export function legacyBlock(timeInMinute: number): HoursBlock {
+  return timeInMinute <= 720 ? DEFAULT_BLOCKS[0] : DEFAULT_BLOCKS[1];
+}
+
+/** The block a record was clocked in for: the one saved on it, else the
+ * legacy one from its time-in. Null when neither can be read. */
+export function recordBlock(
+  blockStart: number | null,
+  blockEnd: number | null,
+  timeIn: string,
+): HoursBlock | null {
+  if (
+    blockStart !== null && blockEnd !== null &&
+    Number.isInteger(blockStart) && Number.isInteger(blockEnd) &&
+    blockStart < blockEnd
+  ) {
+    return { start: blockStart, end: blockEnd };
+  }
+  const minutes = parseTimeMinutes(timeIn);
+  return minutes === null ? null : legacyBlock(minutes);
+}
+
+export type OpenRecord = {
+  timeIn: string;
+  isInvalid: boolean;
+  block: HoursBlock | null;
+};
+
+/**
+ * Sorts today's still-clocked-in records into the one a scan at [minute]
+ * clocks out of, and the stale ones.
  *
- * Only a record clocked in during this same session may be closed. One
- * left open from an earlier session is a missed time-out: closing it now
- * would credit every hour in between — the lunch break, or the whole day
- * for a 7:30 AM clock-in scanned out at 5 PM. Those come back as [stale],
- * to be flagged for the supervisor, and the scan clocks in fresh. So does
- * a record already flagged invalid, whichever session it's from.
+ * A record may be closed until its block's clock-out grace runs out. One
+ * left open past that is a missed time-out: closing it now would credit
+ * the hours in between. Those come back as [stale], to be flagged for the
+ * supervisor, and the scan clocks in fresh. So does a record already
+ * flagged invalid, or one whose time-in can't be read. A record still
+ * within its block is neither (of two such, the later one is current).
  */
 export function sortOpenRecords<T extends OpenRecord>(
   open: T[],
-  current: SessionHalf,
+  minute: number,
 ): { current: T | undefined; stale: T[] } {
-  const match = open.find((record) => {
-    if (record.isInvalid) return false;
-    const minutes = parseTimeMinutes(record.timeIn);
-    return minutes !== null && sessionHalf(minutes) === current;
-  });
-  return {
-    current: match,
-    stale: open.filter((record) => record !== match),
-  };
+  let current: T | undefined;
+  let currentIn = -1;
+  const stale: T[] = [];
+  for (const record of open) {
+    const timeIn = parseTimeMinutes(record.timeIn);
+    if (record.isInvalid || timeIn === null || record.block === null) {
+      stale.push(record);
+      continue;
+    }
+    if (minute > blockGraceEnd(record.block)) {
+      stale.push(record);
+      continue;
+    }
+    if (timeIn > currentIn) {
+      current = record;
+      currentIn = timeIn;
+    }
+  }
+  return { current, stale };
 }
-// #endregion session rules
+
+/** The minutes of [inMinute]..[outMinute] inside [block]: pay starts at
+ * its start and stops at its end. */
+export function paidMinutes(
+  block: HoursBlock,
+  inMinute: number,
+  outMinute: number,
+): number {
+  const from = Math.max(inMinute, block.start);
+  const to = Math.min(outMinute, block.end);
+  return Math.max(0, to - from);
+}
+
+/**
+ * How late a clock-in at [minute] is for [block]: minutes past its start,
+ * the start pushed back past any class (on the student's schedule, as
+ * `{start, end}`) going on then. Zero when on time or early.
+ */
+export function lateMinutes(
+  block: HoursBlock,
+  minute: number,
+  classes: { start: number; end: number }[],
+): number {
+  let start = block.start;
+  let moved = true;
+  while (moved) {
+    moved = false;
+    for (const c of classes) {
+      if (c.start <= start && start < c.end) {
+        start = c.end;
+        moved = true;
+      }
+    }
+  }
+  return Math.max(0, minute - start);
+}
+
+/** The minute of the clock-out reminder for a record of [block] clocked in
+ * at [timeInMinute]: 30 minutes before the end, rounded down to the
+ * 5-minute run of the reminder job. Null when the clock-in came at or
+ * after that point. */
+export function reminderMinute(
+  block: HoursBlock,
+  timeInMinute: number,
+): number | null {
+  const at = block.end - 30;
+  if (timeInMinute >= at) return null;
+  return at - (at % 5);
+}
+
+/** `yyyyMMdd-HHmm`, the reminder job's slot for [minute] on [dayKey]. */
+export function slotKey(dayKey: string, minute: number): string {
+  return `${dayKey}-${String(Math.floor(minute / 60)).padStart(2, "0")}` +
+    String(minute % 60).padStart(2, "0");
+}
+
+/** The day (`yyyyMMdd`) and block a QR code was saved for, from its
+ * session key: `yyyyMMdd-HHmm-HHmm`, or the older `yyyyMMdd-AM` /
+ * `yyyyMMdd-PM` for the default blocks. Null when it can't be read. */
+export function qrKeyBlock(
+  key: string | null,
+): { day: string; block: HoursBlock } | null {
+  const match = /^(\d{8})-(?:(AM|PM)|(\d{2})(\d{2})-(\d{2})(\d{2}))$/.exec(
+    key ?? "",
+  );
+  if (!match) return null;
+  if (match[2]) {
+    return {
+      day: match[1],
+      block: match[2] === "AM" ? DEFAULT_BLOCKS[0] : DEFAULT_BLOCKS[1],
+    };
+  }
+  const start = Number(match[3]) * 60 + Number(match[4]);
+  const end = Number(match[5]) * 60 + Number(match[6]);
+  if (!(start < end) || end > LAST_MINUTE) return null;
+  return { day: match[1], block: { start, end } };
+}
+
+export type QrLiveness = "live" | "early" | "over";
+
+/** Whether a code made for [block] takes a clock-in at [minute]: from
+ * EARLY_MINUTES before its start until its clock-out grace runs out. */
+export function qrLiveness(block: HoursBlock, minute: number): QrLiveness {
+  if (minute < blockOpensAt(block)) return "early";
+  if (minute > blockGraceEnd(block)) return "over";
+  return "live";
+}
+// #endregion hours rules
 
 // #region qr rules
 // qr.test.ts runs this region on its own, so it must not use anything from
 // the rest of this file.
+
+/**
+ * Where a saved code stands now: `live` (takes a clock-in), `early` (its
+ * hours haven't opened; [opens] says when), `over` (its hours and their
+ * clock-out grace have ended; [hours] names them), or `old` (saved for
+ * another day, or unreadable).
+ */
+export type CodeWindow =
+  | { state: "live" }
+  | { state: "early"; opens: string }
+  | { state: "over"; hours: string }
+  | { state: "old" };
 
 /** One of the student's offices and the code saved for it, if any. */
 export type OfficeCode = {
   officeId: string;
   officeName: string;
   token: string | null;
-  sessionKey: string | null;
+  window: CodeWindow;
 };
 
 export type QrVerdict =
@@ -124,16 +379,19 @@ export type QrVerdict =
  * Whether [scanned] lets this student clock in or out now.
  *
  * Each office has its own code, so only a code saved for one of the
- * student's own offices ([mine]) counts, and only for the session running
- * now ([sessionKey]). [otherOffice] names the office the code belongs to
- * when it is someone else's (looked up only when it matched exactly one
- * office), so the message can say where to scan instead.
+ * student's own offices ([mine]) counts. A clock-in needs the code's hours
+ * to be open now; a clock-out ([clockOut]: the student has a record still
+ * open within its block) takes any of today's codes for their office, so a
+ * code replaced for later hours doesn't strand anyone. [otherOffice] names
+ * the office the code belongs to when it is someone else's (looked up only
+ * when it matched exactly one office), so the message can say where to
+ * scan instead.
  */
 export function qrVerdict(
   scanned: string,
-  sessionKey: string,
   mine: OfficeCode[],
   otherOffice: string | null,
+  clockOut: boolean,
 ): QrVerdict {
   if (mine.length === 0) {
     return {
@@ -145,15 +403,31 @@ export function qrVerdict(
   }
   const match = mine.find((office) => office.token === scanned);
   if (match) {
-    if (match.sessionKey !== sessionKey) {
+    const window = match.window;
+    if (window.state === "old") {
       return {
         ok: false,
         status: 409,
-        error: "That QR code was for an earlier session. Ask your " +
-          "supervisor for the current one.",
+        error: "That QR code was for an earlier day. Ask your supervisor " +
+          "for the current one.",
       };
     }
-    return { ok: true, officeId: match.officeId };
+    if (clockOut || window.state === "live") {
+      return { ok: true, officeId: match.officeId };
+    }
+    if (window.state === "early") {
+      return {
+        ok: false,
+        status: 409,
+        error: `That QR code opens at ${window.opens}.`,
+      };
+    }
+    return {
+      ok: false,
+      status: 409,
+      error: `That QR code was for ${window.hours}, which has ended. Ask ` +
+        "your supervisor for the current one.",
+    };
   }
   const names = mine
     .map((office) => office.officeName.trim())
@@ -172,7 +446,7 @@ export function qrVerdict(
     ok: false,
     status: 403,
     error: "That is not a current attendance QR. Each office now has its " +
-      "own code: ask your supervisor for this session's.",
+      "own code: ask your supervisor for the current one.",
   };
 }
 // #endregion qr rules
@@ -420,21 +694,27 @@ function wallClock(instant: Date): WallClock {
   };
 }
 
-/** `yyyyMMdd-AM` / `yyyyMMdd-PM`, or null outside both windows. */
-function sessionKeyFor(wc: WallClock): string | null {
-  const minutes = wc.hour * 60 + wc.minute;
-  let half: string;
-  if (minutes >= MORNING_START && minutes <= MORNING_END) {
-    half = "AM";
-  } else if (minutes >= AFTERNOON_START && minutes <= AFTERNOON_END) {
-    half = "PM";
-  } else {
-    return null;
-  }
-  const y = String(wc.year).padStart(4, "0");
-  const m = String(wc.month + 1).padStart(2, "0");
-  const d = String(wc.day).padStart(2, "0");
-  return `${y}${m}${d}-${half}`;
+/** `yyyyMMdd` for the day of [wc]. */
+function dayKeyOf(wc: WallClock): string {
+  return String(wc.year).padStart(4, "0") +
+    String(wc.month + 1).padStart(2, "0") +
+    String(wc.day).padStart(2, "0");
+}
+
+/** Monday = 1 … Sunday = 7, from the Philippine date (before 8 AM in
+ * Manila it is still the day before in UTC). */
+function weekdayOf(wc: WallClock): number {
+  return ((new Date(Date.UTC(wc.year, wc.month, wc.day)).getUTCDay() + 6) % 7) +
+    1;
+}
+
+/** The instant [minutes] past midnight, Philippine time, on the day of
+ * [wc]. */
+function momentOf(wc: WallClock, minutes: number): Date {
+  return new Date(
+    Date.UTC(wc.year, wc.month, wc.day) +
+      (minutes - TZ_OFFSET_MINUTES) * 60000,
+  );
 }
 
 /** `Sep 21, 2026` — the shape the app and the DTR reader already use. */
@@ -801,16 +1081,10 @@ Deno.serve(async (request) => {
     const studentName = userDoc.fields?.name?.stringValue ?? "";
 
     const wc = wallClock(new Date());
-    const sessionKey = sessionKeyFor(wc);
-    if (!sessionKey) {
-      return json({
-        error:
-          "Attendance is only open 7:30 AM–12:00 PM and 12:30 PM–5:00 PM.",
-      }, 409);
-    }
-
+    const minute = wc.hour * 60 + wc.minute;
     const today = formattedDate(wc);
     const now = formattedTime(wc);
+    const todayKey = dayKeyOf(wc);
 
     const queryResponse = await fetch(`${documentsRoot}:runQuery`, {
       method: "POST",
@@ -853,7 +1127,23 @@ Deno.serve(async (request) => {
     type AttendanceDoc = {
       name: string;
       updateTime?: string;
-      fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>;
+      fields?: Record<
+        string,
+        {
+          stringValue?: string;
+          booleanValue?: boolean;
+          integerValue?: string;
+          doubleValue?: number;
+        }
+      >;
+    };
+    const intField = (
+      doc: AttendanceDoc,
+      key: string,
+    ): number | null => {
+      const raw = doc.fields?.[key];
+      const n = Number(raw?.integerValue ?? raw?.doubleValue);
+      return raw && Number.isInteger(n) ? n : null;
     };
     const rows = await queryResponse.json();
     const openRecords = (Array.isArray(rows) ? rows : [])
@@ -863,18 +1153,26 @@ Deno.serve(async (request) => {
         !doc.fields?.timeOut?.stringValue &&
         doc.fields?.isArchived?.booleanValue !== true
       )
-      .map((doc) => ({
-        doc,
-        timeIn: doc.fields?.timeIn?.stringValue ?? "",
-        isInvalid: doc.fields?.isInvalid?.booleanValue === true,
-      }));
+      .map((doc) => {
+        const timeIn = doc.fields?.timeIn?.stringValue ?? "";
+        return {
+          doc,
+          timeIn,
+          isInvalid: doc.fields?.isInvalid?.booleanValue === true,
+          // The hours it was clocked in for, saved on it; a record from
+          // before office hours goes by its time-in.
+          block: recordBlock(
+            intField(doc, "blockStart"),
+            intField(doc, "blockEnd"),
+            timeIn,
+          ),
+        };
+      });
 
-    // Only a record from this session can be clocked out of; one left open
-    // from an earlier session is a missed time-out (see sortOpenRecords).
-    const { current, stale } = sortOpenRecords(
-      openRecords,
-      sessionKey.endsWith("AM") ? "AM" : "PM",
-    );
+    // A record can be clocked out of until its block's clock-out grace
+    // runs out; one left open past that is a missed time-out (see
+    // sortOpenRecords).
+    const { current, stale } = sortOpenRecords(openRecords, minute);
 
     // Each office has its own code (attendanceQr/{officeId}), so a student
     // assistant can only clock in with a code saved for an office they are
@@ -887,19 +1185,31 @@ Deno.serve(async (request) => {
         `attendanceQr/${encodeURIComponent(officeId)}`,
         token,
       );
+      const saved = qrKeyBlock(code?.fields?.sessionKey?.stringValue ?? null);
+      let window: CodeWindow;
+      if (!saved || saved.day !== todayKey) {
+        window = { state: "old" };
+      } else {
+        const liveness = qrLiveness(saved.block, minute);
+        window = liveness === "early"
+          ? { state: "early", opens: clockLabel(blockOpensAt(saved.block)) }
+          : liveness === "over"
+          ? { state: "over", hours: blockLabel(saved.block) }
+          : { state: "live" };
+      }
       mine.push({
         officeId,
         officeName,
         token: code?.fields?.token?.stringValue ?? null,
-        sessionKey: code?.fields?.sessionKey?.stringValue ?? null,
+        window,
       });
     };
     for (const office of await officesOf(userId, token)) {
       await codeOf(office.id, office.name);
     }
-    // Clocked in this session with an office's code, then moved out of
-    // that office (or it was closed): that office's code still clocks them
-    // out, so the hours already worked aren't lost to a missed time-out.
+    // Clocked in with an office's code, then moved out of that office (or
+    // it was closed): that office's code still clocks them out, so the
+    // hours already worked aren't lost to a missed time-out.
     const clockedInAt = current?.doc.fields?.officeId?.stringValue ?? "";
     if (
       clockedInAt !== "" &&
@@ -915,7 +1225,7 @@ Deno.serve(async (request) => {
     const otherOffice = mine.length > 0 && !matchesMine
       ? await otherOfficeNameFor(scanned, token)
       : null;
-    const verdict = qrVerdict(scanned, sessionKey, mine, otherOffice);
+    const verdict = qrVerdict(scanned, mine, otherOffice, Boolean(current));
     if (!verdict.ok) {
       return json({ error: verdict.error }, verdict.status);
     }
@@ -953,24 +1263,34 @@ Deno.serve(async (request) => {
     const academicYear = settings?.fields?.academicYear?.stringValue ?? null;
     const classes = await classesToday(userId, wc, academicYear, token);
 
-    if (open) {
+    if (open && current) {
       const timeIn = open.fields?.timeIn?.stringValue ?? "";
       if (justClockedIn(timeIn, now)) {
         // A second tap in the minute of the clock-in, not a clock-out.
         return json({ action: "in", time: timeIn });
       }
       const worked = hoursBetween(timeIn, now);
+      const inMinute = parseTimeMinutes(timeIn);
+      const block = current.block;
+      // Pay runs only inside the block: from its start (an early clock-in
+      // waits) to its end (the clock-out grace isn't paid).
+      const paid = block && inMinute !== null
+        ? paidMinutes(block, inMinute, minute) / 60
+        : 0;
+      const clipped = paid < worked;
       // Pay stops when a class on their schedule starts: they should have
       // clocked out for it.
-      const inMinute = parseTimeMinutes(timeIn);
-      const outMinute = parseTimeMinutes(now);
-      const cut = inMinute !== null && outMinute !== null
-        ? classCut(classes, inMinute, outMinute)
+      const from = block && inMinute !== null
+        ? Math.max(inMinute, block.start)
         : null;
-      const credited = cut && inMinute !== null
-        ? Math.min(worked, (cut.at - inMinute) / 60)
-        : worked;
-      const classCutShort = credited < worked;
+      const to = block ? Math.min(minute, block.end) : null;
+      const cut = from !== null && to !== null && to > from
+        ? classCut(classes, from, to)
+        : null;
+      const credited = cut && from !== null
+        ? Math.min(paid, (cut.at - from) / 60)
+        : paid;
+      const classCutShort = credited < paid;
       // Credit no more than what's left of the week's cap. The time-in and
       // time-out stay as they happened; the fuller figures are kept
       // alongside.
@@ -985,8 +1305,12 @@ Deno.serve(async (request) => {
       };
       let mask =
         "?updateMask.fieldPaths=timeOut&updateMask.fieldPaths=totalHours";
+      if (clipped) {
+        update.hoursBeforeBlockClip = { doubleValue: worked };
+        mask += "&updateMask.fieldPaths=hoursBeforeBlockClip";
+      }
       if (classCutShort) {
-        update.hoursBeforeClassCut = { doubleValue: worked };
+        update.hoursBeforeClassCut = { doubleValue: paid };
         mask += "&updateMask.fieldPaths=hoursBeforeClassCut";
       }
       if (capped) {
@@ -1024,7 +1348,7 @@ Deno.serve(async (request) => {
         const why = `your class ${cut.meeting.label} started at ` +
           minutesLabel(cut.meeting.start) +
           (capped ? `, and the ${WEEKLY_HOUR_CAP}-hour weekly limit was reached` : "");
-        const next = outMinute !== null && outMinute < cut.meeting.end
+        const next = minute < cut.meeting.end
           ? `You can clock back in when it ends at ${minutesLabel(cut.meeting.end)}.`
           : "Next time, clock out before class and scan again after it.";
         message = `Clocked out. Only ${hoursLabel(totalHours)} of ` +
@@ -1033,6 +1357,9 @@ Deno.serve(async (request) => {
         message = `Clocked out. Only ${hoursLabel(totalHours)} of ` +
           `${hoursLabel(worked)} hours counted: that reaches the ` +
           `${WEEKLY_HOUR_CAP}-hour weekly limit.`;
+      } else if (clipped && block) {
+        message = `Clocked out. ${hoursLabel(totalHours)} hours counted: ` +
+          `your hours were ${blockLabel(block)}.`;
       }
       return json({
         action: "out",
@@ -1060,7 +1387,41 @@ Deno.serve(async (request) => {
       }, 409);
     }
 
-    const inClass = classNow(classes, wc.hour * 60 + wc.minute);
+    // The hours that apply today: the student's own in this office, else
+    // the office's, else the default. A document that can't be read counts
+    // as not set.
+    const hoursDays = async (id: string) => {
+      try {
+        const doc = await getDocument(
+          `officeHours/${encodeURIComponent(id)}`,
+          token,
+        );
+        return doc ? parseHoursDays(doc.fields) : null;
+      } catch (error) {
+        console.error("Could not read office hours:", error);
+        return null;
+      }
+    };
+    const [ownDays, officeDays] = await Promise.all([
+      hoursDays(`${verdict.officeId}__${userId}`),
+      hoursDays(verdict.officeId),
+    ]);
+    const hours = resolveBlocks(ownDays, officeDays, weekdayOf(wc));
+    const block = blockForClockIn(hours.blocks, minute);
+    if (!block) {
+      const later = hours.blocks.find((b) => minute < blockOpensAt(b));
+      return json({
+        error: hours.blocks.length === 0
+          ? "You have no hours today, so you can't clock in."
+          : later
+          ? `Your hours today are ${hours.blocks.map(blockLabel).join(" and ")}. ` +
+            `You can clock in from ${clockLabel(blockOpensAt(later))}.`
+          : `Your hours today (${hours.blocks.map(blockLabel).join(" and ")}) ` +
+            "are over.",
+      }, 409);
+    }
+
+    const inClass = classNow(classes, minute);
     if (inClass) {
       return json({
         error: `You have a class now (${classLabel(inClass)}). You can ` +
@@ -1075,6 +1436,15 @@ Deno.serve(async (request) => {
       }, 409);
     }
 
+    // Late only on the day's first clock-in for this block: coming back
+    // after an errand or a class isn't.
+    const firstOfBlock = !todaysDocs.some((doc) =>
+      intField(doc, "blockStart") === block.start &&
+      intField(doc, "blockEnd") === block.end
+    );
+    const late = firstOfBlock ? lateMinutes(block, minute, classes) : 0;
+    const remindAt = reminderMinute(block, minute);
+
     const fields: Record<string, unknown> = {
       studentName: { stringValue: studentName },
       studentId: { stringValue: userId },
@@ -1083,16 +1453,26 @@ Deno.serve(async (request) => {
       // The attendance stream orders by createdAt, and Firestore drops
       // documents missing the ordered field — so this is not optional.
       createdAt: { timestampValue: new Date().toISOString() },
+      // The hours this clock-in is for, as they stood now: a later change
+      // to the office's hours applies from the next one.
+      blockStart: { integerValue: String(block.start) },
+      blockEnd: { integerValue: String(block.end) },
+      blockNo: { integerValue: String(hours.blocks.indexOf(block) + 1) },
+      hoursSource: { stringValue: hours.source },
+      // The Firestore rules keep an old app's missed time-out sweep from
+      // voiding the record before this (plus the grace).
+      blockEndsAt: { timestampValue: momentOf(wc, block.end).toISOString() },
     };
+    if (late > 0) fields.lateMinutes = { integerValue: String(late) };
+    if (remindAt !== null) {
+      fields.remindSlot = { stringValue: slotKey(todayKey, remindAt) };
+    }
     if (academicYear) fields.academicYear = { stringValue: academicYear };
     // Which office's code was scanned, kept for the record.
     fields.officeId = { stringValue: verdict.officeId };
 
-    const dayKey = String(wc.year).padStart(4, "0") +
-      String(wc.month + 1).padStart(2, "0") +
-      String(wc.day).padStart(2, "0");
     const recordId = nextAttendanceId(
-      `${userId}_${dayKey}`,
+      `${userId}_${todayKey}`,
       allToday.map((doc) => doc.name),
     );
 
@@ -1115,14 +1495,24 @@ Deno.serve(async (request) => {
       throw new Error(`Could not save the clock-in (${created.status}).`);
     }
 
+    const notes: string[] = [];
+    if (late > 0) {
+      notes.push(
+        `Clocked in, ${late} minute${late === 1 ? "" : "s"} late (your ` +
+          `hours start at ${clockLabel(block.start)}).`,
+      );
+    }
+    if (missedTimeOut) {
+      notes.push(
+        (notes.length ? "" : "Clocked in. ") +
+          "You didn't clock out of your earlier hours, so they weren't " +
+          "counted — ask your supervisor to record your time-out.",
+      );
+    }
     return json({
       action: "in",
       time: now,
-      ...(missedTimeOut && {
-        message: "Clocked in. You didn't clock out of your earlier " +
-          "session, so it wasn't counted — ask your supervisor to record " +
-          "your time-out.",
-      }),
+      ...(notes.length > 0 && { message: notes.join(" ") }),
     });
   } catch (error) {
     console.error("clock-attendance failed:", error);

@@ -42,7 +42,7 @@ flutter build web --release    # production build into build/web
 flutter analyze
 flutter test                                   # app tests
 (cd test_rules && npm ci && npm test)          # Firestore rules, on the emulator (needs Java)
-(cd supabase/functions/clock-attendance && node --test records.test.ts sessions.test.ts qr.test.ts)
+(cd supabase/functions/clock-attendance && node --test records.test.ts hours.test.ts qr.test.ts classes.test.ts)
 (cd supabase/functions/upload-document && node --test paths.test.ts)
 (cd tool/schedule_reader_check && npm test)     # class schedule reader, layout logic
 (cd tool/schedule_reader_check && npm install && npm run check)   # reader in headless Chrome (needs internet)
