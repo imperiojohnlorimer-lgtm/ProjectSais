@@ -104,6 +104,13 @@ build**, shared as an APK file, not a Play Store release:
   Messaging set up for Android. Email/password sign-in, Firestore, file
   uploads and the camera QR scan use the same services as the web.
 - **Launcher icon:** the icon is the SAIS logo, in `android/app/src/main/res/`.
+- **Generated forms:** every form (Contract, Endorsement Letter and Summary,
+  Interview form, DTR/Accomplishment Report, Performance Evaluation, Payroll,
+  Application Form) is a PDF. On the phone, Download opens the share sheet
+  (save to Files or Drive, or send it) and the preview's "Open" shows it in
+  the phone's own PDF viewer. The Head's and the Admin's "Word copy (for
+  corrections)" is on the website only; older stored Word files can't be
+  previewed or saved on the phone (the app says to use the website).
 
 To build it:
 

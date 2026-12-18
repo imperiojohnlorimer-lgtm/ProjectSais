@@ -2,9 +2,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import '../documents/document_format.dart';
+import '../documents/fields/interview_fields.dart';
+import '../documents/pdf/interview_pdf.dart';
 import '../models/models.dart';
 import 'appointment_document_service.dart';
 
+/// The Interview and Assessment Form for Student Assistants with its request
+/// letter: a PDF ([InterviewPdf]), or a Word file filled from the template
+/// for a Word copy.
 class ScreeningDocumentService {
   const ScreeningDocumentService();
 
@@ -33,6 +39,48 @@ class ScreeningDocumentService {
     String? photoExtension,
     // The officials the request letter is addressed to.
     EndorsementSignatories signatories = const EndorsementSignatories(),
+    DocumentFormat format = kGeneratedFormat,
+  }) async {
+    final bytes = format == DocumentFormat.pdf
+        ? await InterviewPdf.build(
+            InterviewFields.of(
+              record,
+              academicYear: academicYear ?? _academicYear(),
+              signatories: signatories,
+              generatedDate: AppointmentDocumentService.formatDate(
+                DateTime.now(),
+              ),
+            ),
+            photoBytes: photoBytes,
+          )
+        : await _wordFile(
+            record,
+            academicYear: academicYear,
+            photoBytes: photoBytes,
+            photoExtension: photoExtension,
+            signatories: signatories,
+          );
+    final safeName = record.fullName
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
+        .toLowerCase();
+    return ApplicationDocument(
+      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
+      applicationId: record.applicationId,
+      requirementName: 'Interview and Assessment Form',
+      fileName: 'interview-assessment-form-$safeName.${format.extension}',
+      uploadedAt: DateTime.now().toIso8601String(),
+      description: 'System-generated Interview and Assessment Form',
+      fileSize: bytes.lengthInBytes / (1024 * 1024),
+      bytes: bytes,
+    );
+  }
+
+  Future<Uint8List> _wordFile(
+    ScreeningRecord record, {
+    String? academicYear,
+    Uint8List? photoBytes,
+    String? photoExtension,
+    required EndorsementSignatories signatories,
   }) async {
     final template = (await rootBundle.load(_template)).buffer.asUint8List();
     final replacements = <String, String>{
@@ -86,24 +134,11 @@ class ScreeningDocumentService {
           ? '-'
           : overallNote;
     }
-    final bytes = _fill(
+    return _fill(
       template,
       replacements,
       photoBytes: photoBytes,
       photoExtension: photoExtension ?? 'jpeg',
-    );
-    final safeName = record.fullName
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
-        .toLowerCase();
-    return ApplicationDocument(
-      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
-      applicationId: record.applicationId,
-      requirementName: 'Interview and Assessment Form',
-      fileName: 'interview-assessment-form-$safeName.docx',
-      uploadedAt: DateTime.now().toIso8601String(),
-      description: 'System-generated Interview and Assessment Form',
-      fileSize: bytes.lengthInBytes / (1024 * 1024),
-      bytes: bytes,
     );
   }
 

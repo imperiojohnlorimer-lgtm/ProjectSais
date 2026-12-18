@@ -585,6 +585,7 @@ class _ForwardTileState extends State<_ForwardTile> {
         ),
         storagePath: item.storagePath,
         storedUrl: item.downloadUrl,
+        wordCopy: widget.state.wordCopyForForward(item),
       );
     } finally {
       if (mounted) setState(() => _opening = false);

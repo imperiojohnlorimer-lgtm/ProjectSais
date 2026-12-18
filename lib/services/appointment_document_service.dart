@@ -4,12 +4,19 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/fields/contract_fields.dart';
+import '../documents/fields/endorsement_letter_fields.dart';
+import '../documents/pdf/contract_pdf.dart';
+import '../documents/pdf/endorsement_letter_pdf.dart';
 import '../models/models.dart';
 
-/// Generates the Contract of Appointment by filling in the *actual*
-/// university-provided .docx template (assets/templates/contract_of_appointment_template.docx)
-/// rather than hand-building OOXML. This preserves the letterhead, logo,
-/// footer, fonts and styling exactly as designed in Word.
+/// Generates the Contract of Appointment and the Endorsement Letter: as a
+/// PDF ([kGeneratedFormat]) drawn like the university's Word templates, or,
+/// for the Head's "Word copy (for corrections)", by filling in the *actual*
+/// university-provided .docx template
+/// (assets/templates/contract_of_appointment_template.docx), which keeps the
+/// letterhead, logo, footer, fonts and styling exactly as designed in Word.
 class AppointmentDocumentService {
   const AppointmentDocumentService();
 
@@ -24,27 +31,30 @@ class AppointmentDocumentService {
     required String supervisorRole,
     required String startDate,
     required String endDate,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
-    final templateBytes = (await rootBundle.load(_templateAssetPath))
-        .buffer
-        .asUint8List();
-
-    final replacements = <String, String>{
-      '{{STUDENT_NAME}}': applicant.name,
-      '{{OFFICE_COLLEGE}}': (applicant.department ?? '').trim().isEmpty
+    final fields = ContractFields(
+      studentName: applicant.name,
+      officeCollege: (applicant.department ?? '').trim().isEmpty
           ? officeName
           : '$officeName (${applicant.department!.trim()})',
-      '{{START_DATE}}': startDate,
-      '{{END_DATE}}': endDate,
+      startDate: startDate,
+      endDate: endDate,
       // Printed name is known at generation time; the date is left blank
       // for the actual signing date since it isn't known yet.
-      '{{STUDENT_SIGNED_NAME}}': applicant.name,
-      '{{STUDENT_SIGNED_DATE}}': '____________',
-      '{{SUPERVISOR_SIGNED_NAME}}': supervisorName,
-      '{{SUPERVISOR_SIGNED_DATE}}': '____________',
-    };
+      studentSignedName: applicant.name,
+      supervisorSignedName: supervisorName,
+    );
 
-    final docBytes = _fillTemplate(templateBytes, replacements);
+    final Uint8List docBytes;
+    if (format == DocumentFormat.pdf) {
+      docBytes = await ContractPdf.build(fields);
+    } else {
+      final templateBytes = (await rootBundle.load(_templateAssetPath))
+          .buffer
+          .asUint8List();
+      docBytes = _fillTemplate(templateBytes, fields.wordReplacements);
+    }
 
     final timestamp = DateTime.now().toUtc().toIso8601String();
     return ApplicationDocument(
@@ -52,7 +62,7 @@ class AppointmentDocumentService {
       applicationId: application.id,
       requirementName: 'Contract of Appointment',
       fileName:
-          'contract-of-appointment-${application.applicantName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-').toLowerCase()}-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.docx',
+          'contract-of-appointment-${application.applicantName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-').toLowerCase()}-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.${format.extension}',
       uploadedAt: DateTime.now().toIso8601String(),
       description: 'System-generated Contract of Appointment',
       fileSize: docBytes.lengthInBytes / (1024 * 1024),
@@ -166,46 +176,51 @@ class AppointmentDocumentService {
     String? endorsedByName,
     String? endorsedByContact,
     String? endorsedByEmail,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
-    final templateBytes = (await rootBundle.load(_endorsementTemplateAssetPath))
-        .buffer
-        .asUint8List();
-
     final date = dateOfEndorsement ?? DateTime.now();
     final formattedDate =
         '${_monthName(date.month)} ${date.day.toString().padLeft(2, '0')}, ${date.year}';
 
-    final replacements = <String, String>{
-      '{{DATE_OF_ENDORSEMENT}}': formattedDate,
-      '{{OFFICE_DEPT}}': officeName,
-      '{{IMMEDIATE_SUPERVISOR}}': supervisorName,
-      '{{STUDENT_FULL_NAME}}': applicant.name,
-      '{{STUDENT_ID}}': _filled([studentId, applicant.studentId]),
-      '{{COURSE_PROGRAM}}': _filled([courseProgram, applicant.courseProgram]),
-      '{{YEAR_LEVEL}}': _filled([yearLevel, applicant.yearLevel]),
-      '{{CONTACT_NUMBER}}': _filled([contactNumber, applicant.phone]),
-      '{{EMAIL_ADDRESS}}': _filled([applicant.email]),
-      '{{SCHEDULE_AVAILABILITY}}': _filled([
+    final fields = EndorsementLetterFields(
+      dateOfEndorsement: formattedDate,
+      officeDept: officeName,
+      immediateSupervisor: supervisorName,
+      studentFullName: applicant.name,
+      studentId: _filled([studentId, applicant.studentId]),
+      courseProgram: _filled([courseProgram, applicant.courseProgram]),
+      yearLevel: _filled([yearLevel, applicant.yearLevel]),
+      contactNumber: _filled([contactNumber, applicant.phone]),
+      emailAddress: _filled([applicant.email]),
+      scheduleAvailability: _filled([
         scheduleAvailability,
         'See Attached Class Schedule',
       ]),
-      '{{VALIDITY_START}}': _filled([validityStart]),
-      '{{VALIDITY_END}}': _filled([validityEnd]),
-      '{{TERM_LABEL}}': _filled([termLabel]),
-      '{{ENDORSED_BY_NAME}}': _filled([endorsedByName]),
-      '{{ENDORSED_BY_POSITION}}': 'Head of Student Assistantship',
-      '{{ENDORSED_BY_CONTACT}}': _filled([endorsedByContact]),
-      '{{ENDORSED_BY_EMAIL}}': _filled([endorsedByEmail]),
-    };
+      validityStart: _filled([validityStart]),
+      validityEnd: _filled([validityEnd]),
+      termLabel: _filled([termLabel]),
+      endorsedByName: _filled([endorsedByName]),
+      endorsedByPosition: 'Head of Student Assistantship',
+      endorsedByContact: _filled([endorsedByContact]),
+      endorsedByEmail: _filled([endorsedByEmail]),
+    );
 
-    final docBytes = _fillTemplateGeneric(templateBytes, replacements);
+    final Uint8List docBytes;
+    if (format == DocumentFormat.pdf) {
+      docBytes = await EndorsementLetterPdf.build(fields);
+    } else {
+      final templateBytes = (await rootBundle.load(
+        _endorsementTemplateAssetPath,
+      )).buffer.asUint8List();
+      docBytes = _fillTemplateGeneric(templateBytes, fields.wordReplacements);
+    }
     final timestamp = DateTime.now().toUtc().toIso8601String();
     return ApplicationDocument(
       id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
       applicationId: application.id,
       requirementName: 'Endorsement Letter',
       fileName:
-          'endorsement-letter-${application.applicantName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-').toLowerCase()}-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.docx',
+          'endorsement-letter-${application.applicantName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-').toLowerCase()}-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.${format.extension}',
       uploadedAt: DateTime.now().toIso8601String(),
       description: 'System-generated Endorsement Letter',
       fileSize: docBytes.lengthInBytes / (1024 * 1024),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/app_state.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/models/recurring_schedule.dart';
@@ -21,6 +22,7 @@ import 'package:projectsais/widgets/application_form_dialog.dart';
 
 import 'support/account_writes.dart';
 import 'support/open_cards.dart';
+import 'support/pdf_text.dart';
 
 class _Store extends FirestoreService with AccountWrites {
   final applications = <String, Application>{};
@@ -275,6 +277,7 @@ void main() {
           .generateApplicationForm(
             data: form,
             applicationId: 'app_stu1_2026-2027',
+            format: DocumentFormat.word,
           );
 
       expect(doc.fileName, 'application-form-juan-m-dela-cruz.docx');
@@ -318,6 +321,7 @@ void main() {
             applicationId: 'app_stu1_2026-2027',
             photoBytes: tinyPng,
             photoExtension: 'png',
+            format: DocumentFormat.word,
           );
 
       final archive = ZipDecoder().decodeBytes(doc.bytes!);
@@ -333,6 +337,78 @@ void main() {
       );
       expect(xml, contains('r:embed="rIdApplicantPhoto2x2"'));
       expect(xml, isNot(contains('{{PHOTO_2X2}}')));
+    });
+
+    test('makes a PDF by default, with every answer on it', () async {
+      uncompressedPdfs(addTearDown);
+      final form = _sampleForm().copyWith(
+        reasonsForAvailing: 'Help & support <family> "studies"\nGain skills',
+      );
+      final doc = await const ApplicationFormDocumentService()
+          .generateApplicationForm(
+            data: form,
+            applicationId: 'app_stu1_2026-2027',
+          );
+
+      expect(doc.fileName, 'application-form-juan-m-dela-cruz.pdf');
+      expect(doc.requirementName, Application.applicationFormDocument);
+      final bytes = doc.bytes!;
+      expect(latin1.decode(bytes.sublist(0, 5)), '%PDF-');
+      final text = pdfText(bytes);
+      for (final expected in [
+        'APPLICATION FORM FOR STUDENT',
+        'A.Y. 2026-2027',
+        'DELA CRUZ',
+        'Juan',
+        'Mercado',
+        '23B0626',
+        'BSIT - 3rd Year',
+        'CHED TES',
+        'With Guardian: Elena Santos',
+        '1.50',
+        'Pedro Dela Cruz',
+        'Joy Dela Cruz',
+        'CICS Student Council',
+        'Help & support <family> "studies"',
+        'Gain skills',
+        'JUAN M. DELA CRUZ',
+        'Oct 5, 2026',
+        '2 x 2',
+        'Other Requirements:',
+      ]) {
+        expect(text, contains(expected), reason: expected);
+      }
+      expect(text, isNot(contains('{{')));
+    });
+
+    test('the PDF carries the photo when there is one', () async {
+      uncompressedPdfs(addTearDown);
+      final tinyPng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      final doc = await const ApplicationFormDocumentService()
+          .generateApplicationForm(
+            data: _sampleForm(),
+            applicationId: 'app_stu1_2026-2027',
+            photoBytes: tinyPng,
+            photoExtension: 'png',
+          );
+      expect(pdfText(doc.bytes!), isNot(contains('2 x 2')));
+
+      // A picture that can't be read leaves the box as the blank form has it.
+      final broken = await const ApplicationFormDocumentService()
+          .generateApplicationForm(
+            data: _sampleForm(),
+            applicationId: 'app_stu1_2026-2027',
+            photoBytes: Uint8List.fromList(List.filled(64, 1)),
+            photoExtension: 'jpeg',
+          );
+      expect(pdfText(broken.bytes!), contains('2 x 2'));
+      // The photo is a picture more than the letterhead and footer.
+      int pictures(Uint8List bytes) => RegExp(
+        r'/Subtype\s*/Image',
+      ).allMatches(latin1.decode(bytes)).length;
+      expect(pictures(doc.bytes!), greaterThan(pictures(broken.bytes!)));
     });
   });
 
@@ -579,8 +655,8 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.applicationForm, isNotNull);
       expect(saved.applicationFormDoc, isNotNull);
-      expect(saved.applicationFormDoc!.fileName, endsWith('.docx'));
-      expect(uploads.single, endsWith('.docx'));
+      expect(saved.applicationFormDoc!.fileName, endsWith('.pdf'));
+      expect(uploads.single, endsWith('.pdf'));
     });
 
     testWidgets('Head, Student, and SA all have preview/download access to '
@@ -620,7 +696,7 @@ void main() {
       );
       expect(find.text('APPLICATION FORM'), findsOneWidget);
       expect(find.text('View Filled Form'), findsOneWidget);
-      expect(find.text('Download (.docx)'), findsOneWidget);
+      expect(find.text('Download'), findsOneWidget);
 
       // 2. SA view on Announcements / Apply status card
       state
@@ -635,7 +711,7 @@ void main() {
       await pump(tester, const ProfileScreen(), const Size(1200, 900));
       expect(find.text('My Application Form'), findsOneWidget);
       expect(find.text('Preview Form'), findsOneWidget);
-      expect(find.text('Download (.docx)'), findsOneWidget);
+      expect(find.text('Download'), findsOneWidget);
     });
 
     testWidgets('Student Number is locked to Student ID and numeric fields '

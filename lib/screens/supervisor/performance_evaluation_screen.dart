@@ -1,15 +1,11 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/shared_widgets.dart';
 import '../../services/performance_evaluation_document_service.dart';
-import '../../utils/web_download_stub.dart'
-    if (dart.library.html) '../../utils/web_download.dart'
-    as web_download;
+import '../../utils/save_file.dart';
 
 /// Supervisor screen: evaluate a student assistant's performance at the
 /// end of the semester, based on their verified DTR (attendance) and an
@@ -47,7 +43,7 @@ class _PerformanceEvaluationScreenState
   String _search = '';
   String _term = 'First Semester';
 
-  /// Evaluations whose Word file is being put together for download.
+  /// Evaluations whose PDF is being put together for download.
   final _downloading = <String>{};
 
   static const _terms = ['First Semester', 'Midyear Term', 'Second Semester'];
@@ -626,8 +622,7 @@ class _PerformanceEvaluationScreenState
     if (!_downloading.add(evaluation.id)) return;
     setState(() {});
     try {
-      // Filling in the Word template holds up the page, so let the
-      // spinner show first.
+      // Drawing the PDF holds up the page, so let the spinner show first.
       await WidgetsBinding.instance.endOfFrame;
       final doc = await const PerformanceEvaluationDocumentService()
           .generatePerformanceEvaluation(evaluation: evaluation);
@@ -636,33 +631,16 @@ class _PerformanceEvaluationScreenState
         throw Exception('Failed to generate the evaluation document.');
       }
 
-      if (kIsWeb) {
-        web_download.WebDownloadUtils.downloadBytes(doc.fileName, bytes);
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Downloading ${doc.fileName}...'),
-            backgroundColor: AppTheme.emerald500,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-            margin: const EdgeInsets.all(16),
-          ),
-        );
-        return;
-      }
-
-      final uri = Uri.dataFromBytes(
-        bytes,
-        mimeType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        parameters: {'filename': doc.fileName},
+      if (!context.mounted) return;
+      final outcome = await saveGeneratedFile(
+        context,
+        fileName: doc.fileName,
+        bytes: bytes,
       );
-      final opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-      if (!opened) throw Exception('The browser could not open the document.');
+      if (outcome != SaveOutcome.downloaded) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Opening ${doc.fileName}...'),
+          content: Text('Downloading ${doc.fileName}...'),
           backgroundColor: AppTheme.emerald500,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(

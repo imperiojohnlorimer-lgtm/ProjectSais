@@ -4,15 +4,18 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/pdf/dtr_pdf.dart';
 import '../models/models.dart';
 
 /// Generates the "Student Assistant's DTR/Accomplishment Report/Class
-/// Schedule" document by filling in the university-provided .docx template
-/// (assets/templates/dtr_accomplishment_report_template.docx) rather than
-/// hand-building OOXML. This preserves the letterhead, table borders, and
-/// fonts exactly as designed in Word.
+/// Schedule" as a PDF drawn by [DtrPdf]. The DTR is PDF only for everyone
+/// (a wrong one is returned to the supervisor to fix); the Word file, made by
+/// filling in the university-provided .docx template
+/// (assets/templates/dtr_accomplishment_report_template.docx), is kept only
+/// for comparing the two layouts (tool/pdf_forms).
 ///
-/// Uses the same template-filling trick as [PerformanceEvaluationDocumentService]
+/// The Word file uses the same template-filling trick as [PerformanceEvaluationDocumentService]
 /// / [AppointmentDocumentService]: the template's `word/document.xml`
 /// contains `{{TOKEN}}` placeholders, which are swapped for real values via
 /// a straight (XML-escaped) string replace on the unzipped document part,
@@ -29,7 +32,33 @@ class DtrAccomplishmentReportDocumentService {
 
   Future<ApplicationDocument> generateDtrAccomplishmentReport({
     required DtrAccomplishmentReportData data,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
+    final docBytes = format == DocumentFormat.pdf
+        ? await DtrPdf.build(data)
+        : await _wordFile(data);
+
+    final timestamp = DateTime.now().toUtc().toIso8601String();
+    final safeName = data.studentName
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
+        .toLowerCase();
+    return ApplicationDocument(
+      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
+      applicationId: data.studentId,
+      requirementName: 'DTR/Accomplishment Report',
+      fileName:
+          'dtr-accomplishment-report-$safeName-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.${format.extension}',
+      uploadedAt: DateTime.now().toIso8601String(),
+      description:
+          'System-generated DTR/Accomplishment Report (${data.monthYearLabel})',
+      fileSize: docBytes.lengthInBytes / (1024 * 1024),
+      bytes: docBytes,
+      storagePath: null,
+      downloadUrl: null,
+    );
+  }
+
+  Future<Uint8List> _wordFile(DtrAccomplishmentReportData data) async {
     final templateBytes = (await rootBundle.load(
       _templateAssetPath,
     )).buffer.asUint8List();
@@ -75,26 +104,7 @@ class DtrAccomplishmentReportDocumentService {
       replacements['{{SCHED${i}_SAT}}'] = row?.saturday ?? '';
     }
 
-    final docBytes = _fillTemplate(templateBytes, replacements);
-
-    final timestamp = DateTime.now().toUtc().toIso8601String();
-    final safeName = data.studentName
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
-        .toLowerCase();
-    return ApplicationDocument(
-      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
-      applicationId: data.studentId,
-      requirementName: 'DTR/Accomplishment Report',
-      fileName:
-          'dtr-accomplishment-report-$safeName-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.docx',
-      uploadedAt: DateTime.now().toIso8601String(),
-      description:
-          'System-generated DTR/Accomplishment Report (${data.monthYearLabel})',
-      fileSize: docBytes.lengthInBytes / (1024 * 1024),
-      bytes: docBytes,
-      storagePath: null,
-      downloadUrl: null,
-    );
+    return _fillTemplate(templateBytes, replacements);
   }
 
   /// Removes Word proofing/bookmark markers and merges consecutive runs

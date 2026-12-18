@@ -9,6 +9,9 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:projectsais/documents/document_format.dart';
+import 'package:projectsais/documents/word_copy.dart';
+import 'package:projectsais/services/application_form_document_service.dart';
 import 'package:projectsais/services/appointment_document_service.dart';
 import 'package:projectsais/services/backup_service.dart';
 import 'package:projectsais/services/connectivity.dart';
@@ -46,6 +49,7 @@ part 'app_state/class_schedules.dart';
 part 'app_state/manual_attendance.dart';
 part 'app_state/office_hours.dart';
 part 'app_state/guided_tour.dart';
+part 'app_state/word_copies.dart';
 
 /// Why something can't be sent to the Head, worded for the Supervisor.
 class SendToHeadProblem implements Exception {
@@ -7144,8 +7148,9 @@ class AppState extends ChangeNotifier {
       final downloadUrl = await SupabaseStorageService.instance.uploadDocument(
         bytes: bytes,
         path: storagePath,
-        contentType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        contentType: SupabaseStorageService.contentTypeForFileName(
+          doc.fileName,
+        ),
       );
 
       final updated = evaluation.copyWith(
@@ -7232,8 +7237,7 @@ class AppState extends ChangeNotifier {
       final downloadUrl = await SupabaseStorageService.instance.uploadDocument(
         bytes: bytes,
         path: storagePath,
-        contentType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        contentType: SupabaseStorageService.contentTypeForFileName(fileName),
       );
 
       await _recordHeadForward(

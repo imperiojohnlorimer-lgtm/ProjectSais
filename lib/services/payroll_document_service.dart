@@ -4,9 +4,13 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/fields/payroll_pages.dart';
+import '../documents/pdf/payroll_pdf.dart';
 import '../models/models.dart';
 
-/// Generates the university's "Hourly Wage Payroll" by filling in
+/// Generates the university's "Hourly Wage Payroll": a PDF drawn by
+/// [PayrollPdf], or (the Admin's Word copy) a Word file made by filling in
 /// assets/templates/payroll_template.docx, which was built from the sample
 /// "Payroll Summary.docx" so the letterhead, column widths, and signatory
 /// block stay exactly as designed in Word.
@@ -27,27 +31,25 @@ class PayrollDocumentService {
   static const String _templateAssetPath =
       'assets/templates/payroll_template.docx';
 
-  /// Campus heading plus student rows on one sheet. The sample fits 28 on its
-  /// two landscape pages; 24 leaves room for the brought-forward row and for
-  /// names long enough to wrap onto a second line.
-  static const int rowsPerSheet = 24;
-
-  // The sample's blank lines, kept when the Admin leaves a field empty so
-  // Accounting can still write it in by hand.
-  static const _payrollNoBlank = '_______________________';
-  static const _fundClusterBlank = '_______________________________';
+  /// Campus heading plus student rows on one sheet.
+  static const int rowsPerSheet = payrollRowsPerSheet;
 
   Future<ApplicationDocument> generatePayroll({
     required PayrollSheet sheet,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
-    final templateBytes = (await rootBundle.load(
-      _templateAssetPath,
-    )).buffer.asUint8List();
-
-    final docBytes = _rewriteDocument(
-      templateBytes,
-      (xml) => _buildPayroll(xml, sheet, _paginate(sheet.entries)),
-    );
+    final Uint8List docBytes;
+    if (format == DocumentFormat.pdf) {
+      docBytes = await PayrollPdf.build(sheet);
+    } else {
+      final templateBytes = (await rootBundle.load(
+        _templateAssetPath,
+      )).buffer.asUint8List();
+      docBytes = _rewriteDocument(
+        templateBytes,
+        (xml) => _buildPayroll(xml, sheet, paginatePayroll(sheet.entries)),
+      );
+    }
 
     final timestamp = DateTime.now().toUtc().toIso8601String();
     final safePeriod = sheet.periodLabel
@@ -58,7 +60,7 @@ class PayrollDocumentService {
       applicationId: 'payroll',
       requirementName: 'Hourly Wage Payroll',
       fileName:
-          'hourly-wage-payroll-$safePeriod-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.docx',
+          'hourly-wage-payroll-$safePeriod-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.${format.extension}',
       uploadedAt: DateTime.now().toIso8601String(),
       description:
           'System-generated Hourly Wage Payroll (${sheet.periodLabel})',
@@ -69,45 +71,10 @@ class PayrollDocumentService {
     );
   }
 
-  /// Groups the rows campus by campus (alphabetical) and splits them into
-  /// sheets. Within a campus the rows keep the order the Admin sees in the
-  /// editor, so the numbers match; students are numbered straight through the
-  /// whole payroll, as on the paper form.
-  List<List<_SheetRow>> _paginate(List<PayrollSheetEntry> entries) {
-    final byCampus = <String, List<PayrollSheetEntry>>{};
-    for (final entry in entries) {
-      final campus = entry.campus.trim();
-      byCampus
-          .putIfAbsent(campus.isEmpty ? 'Unspecified Campus' : campus, () => [])
-          .add(entry);
-    }
-
-    final sheets = <List<_SheetRow>>[[]];
-    var number = 0;
-    for (final campus in byCampus.keys.toList()..sort()) {
-      final roster = byCampus[campus]!;
-      for (var i = 0; i < roster.length; i++) {
-        final opensCampus = i == 0;
-        var sheet = sheets.last;
-        // A campus heading never sits alone at the foot of a sheet: it moves
-        // over together with its first student.
-        if (sheet.length + (opensCampus ? 2 : 1) > rowsPerSheet) {
-          sheet = <_SheetRow>[];
-          sheets.add(sheet);
-        }
-        // Repeat the heading when a campus continues onto a new sheet, so no
-        // sheet starts with students of an unnamed campus.
-        if (opensCampus || sheet.isEmpty) sheet.add(_SheetRow.campus(campus));
-        sheet.add(_SheetRow.student(++number, roster[i]));
-      }
-    }
-    return sheets;
-  }
-
   String _buildPayroll(
     String xml,
     PayrollSheet payroll,
-    List<List<_SheetRow>> sheets,
+    List<List<PayrollPageRow>> sheets,
   ) {
     final bodyStart = xml.indexOf('<w:body>') + '<w:body>'.length;
     final sectStart = xml.lastIndexOf('<w:sectPr');
@@ -122,10 +89,10 @@ class PayrollDocumentService {
     final sheetTemplate = _fill(xml.substring(bodyStart, sheetEnd), {
       '{{ENTITY_NAME}}': payroll.entityName,
       '{{PAYROLL_NO}}': payroll.payrollNo.trim().isEmpty
-          ? _payrollNoBlank
+          ? payrollNoBlank
           : payroll.payrollNo,
       '{{FUND_CLUSTER}}': payroll.fundCluster.trim().isEmpty
-          ? _fundClusterBlank
+          ? payrollFundClusterBlank
           : payroll.fundCluster,
       for (final (i, box) in const ['A', 'B', 'C', 'D'].indexed) ...{
         '{{SIG_${box}_NAME}}': signatories[i].name,
@@ -147,7 +114,7 @@ class PayrollDocumentService {
     final studentRow = sheetTemplate.substring(student.start, student.end);
 
     final out = StringBuffer(xml.substring(0, bodyStart));
-    var totals = const _Totals();
+    var totals = const PayrollTotals();
     for (var s = 0; s < sheets.length; s++) {
       final rows = StringBuffer();
       if (s > 0) {
@@ -164,21 +131,21 @@ class PayrollDocumentService {
             '{{NO}}': '${row.number}',
             '{{NAME}}': entry.name,
             '{{DESIGNATION}}': entry.designation,
-            '{{HOURS}}': _hours(entry.hoursWorked),
-            '{{RATE}}': _money(entry.ratePerHour),
-            '{{TOTAL}}': _money(entry.totalAmount),
+            '{{HOURS}}': payrollHours(entry.hoursWorked),
+            '{{RATE}}': payrollMoney(entry.ratePerHour),
+            '{{TOTAL}}': payrollMoney(entry.totalAmount),
             // Blank rather than zero where the sample leaves the cell empty.
             '{{UT_HRS}}': entry.undertimeHours == 0
                 ? ''
                 : '${entry.undertimeHours}',
             '{{UT_MINS}}': '${entry.undertimeMinutes}',
-            '{{UT_AMOUNT}}': _money(entry.undertimeAmount),
-            '{{GROSS}}': _money(entry.grossAmount),
+            '{{UT_AMOUNT}}': payrollMoney(entry.undertimeAmount),
+            '{{GROSS}}': payrollMoney(entry.grossAmount),
             '{{TAX}}': entry.taxesWithheld == 0
                 ? ''
-                : _money(entry.taxesWithheld),
-            '{{SSS}}': entry.sss == 0 ? '' : _money(entry.sss),
-            '{{NET}}': _money(entry.netPay),
+                : payrollMoney(entry.taxesWithheld),
+            '{{SSS}}': entry.sss == 0 ? '' : payrollMoney(entry.sss),
+            '{{NET}}': payrollMoney(entry.netPay),
             '{{REMARKS}}': entry.remarks,
           }),
         );
@@ -204,14 +171,14 @@ class PayrollDocumentService {
     return out.toString();
   }
 
-  String _fillSummary(String row, String label, _Totals totals) => _fill(row, {
+  String _fillSummary(String row, String label, PayrollTotals totals) => _fill(row, {
     '{{SUM_LABEL}}': label,
-    '{{SUM_TOTAL}}': _money(totals.total),
-    '{{SUM_UT_AMOUNT}}': _money(totals.undertime),
-    '{{SUM_GROSS}}': _money(totals.gross),
-    '{{SUM_TAX}}': _money(totals.taxes),
-    '{{SUM_SSS}}': _money(totals.sss),
-    '{{SUM_NET}}': _money(totals.net),
+    '{{SUM_TOTAL}}': payrollMoney(totals.total),
+    '{{SUM_UT_AMOUNT}}': payrollMoney(totals.undertime),
+    '{{SUM_GROSS}}': payrollMoney(totals.gross),
+    '{{SUM_TAX}}': payrollMoney(totals.taxes),
+    '{{SUM_SSS}}': payrollMoney(totals.sss),
+    '{{SUM_NET}}': payrollMoney(totals.net),
   });
 
   String _fill(String xml, Map<String, String> values) {
@@ -247,20 +214,6 @@ class PayrollDocumentService {
               '${rest.substring('<w:pPr>'.length)}'
         : '${open[0]}<w:pPr><w:pageBreakBefore/></w:pPr>$rest';
   }
-
-  /// 2000 → "2,000.00".
-  static String _money(double value) {
-    final fixed = value.toStringAsFixed(2);
-    final dot = fixed.indexOf('.');
-    final whole = fixed
-        .substring(0, dot)
-        .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
-    return '$whole${fixed.substring(dot)}';
-  }
-
-  /// 80 → "80", 81.5 → "81.5", 37.666… → "37.67".
-  static String _hours(double value) =>
-      value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
   /// Removes Word proofing/bookmark markers and merges consecutive runs
   /// that share identical formatting, so a placeholder like {{TOKEN}} that
@@ -335,43 +288,4 @@ class PayrollDocumentService {
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&apos;');
   }
-}
-
-/// One table row on a sheet: either a campus heading or a numbered student.
-class _SheetRow {
-  final String? campus;
-  final int number;
-  final PayrollSheetEntry? entry;
-
-  const _SheetRow.campus(String this.campus) : number = 0, entry = null;
-  const _SheetRow.student(this.number, PayrollSheetEntry this.entry)
-    : campus = null;
-}
-
-/// Running column totals, carried from sheet to sheet.
-class _Totals {
-  final double total;
-  final double undertime;
-  final double gross;
-  final double taxes;
-  final double sss;
-  final double net;
-
-  const _Totals({
-    this.total = 0,
-    this.undertime = 0,
-    this.gross = 0,
-    this.taxes = 0,
-    this.sss = 0,
-    this.net = 0,
-  });
-
-  _Totals add(PayrollSheetEntry entry) => _Totals(
-    total: total + entry.totalAmount,
-    undertime: undertime + entry.undertimeAmount,
-    gross: gross + entry.grossAmount,
-    taxes: taxes + entry.taxesWithheld,
-    sss: sss + entry.sss,
-    net: net + entry.netPay,
-  );
 }

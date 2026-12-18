@@ -1,16 +1,14 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../services/payroll_document_service.dart';
 import '../../theme/app_theme.dart';
-import '../../utils/web_download_stub.dart'
-    if (dart.library.html) '../../utils/web_download.dart'
-    as web_download;
+import '../../documents/document_format.dart';
+import '../../utils/save_file.dart';
 import '../../widgets/shared_widgets.dart';
+import '../../widgets/word_copy_menu.dart';
 
 /// Admin form for reviewing and correcting the Hourly Wage Payroll before it
 /// is printed — the payroll counterpart of the Applicant Screening form. It
@@ -239,25 +237,19 @@ class _PayrollSheetEditorState extends State<PayrollSheetEditor> {
       if (bytes == null || bytes.isEmpty) {
         throw Exception('Failed to generate the payroll document.');
       }
-      if (kIsWeb) {
-        web_download.WebDownloadUtils.downloadBytes(doc.fileName, bytes);
-      } else {
-        final uri = Uri.dataFromBytes(
-          bytes,
-          mimeType:
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          parameters: {'filename': doc.fileName},
-        );
-        final opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-        if (!opened) {
-          throw Exception('The browser could not open the document.');
-        }
-      }
-      _snack(
-        messenger,
-        '${kIsWeb ? 'Downloading' : 'Opening'} ${doc.fileName}...',
-        AppTheme.emerald500,
+      if (!mounted) return;
+      final outcome = await saveGeneratedFile(
+        context,
+        fileName: doc.fileName,
+        bytes: bytes,
       );
+      if (outcome == SaveOutcome.downloaded) {
+        _snack(
+          messenger,
+          'Downloading ${doc.fileName}...',
+          AppTheme.emerald500,
+        );
+      }
     } catch (e) {
       _snack(messenger, 'Could not generate the payroll: $e', AppTheme.red500);
     } finally {
@@ -912,12 +904,39 @@ class _PayrollSheetEditorState extends State<PayrollSheetEditor> {
       onPressed: _close,
       child: const Text('Back to Payroll'),
     );
+    // The Admin on the website may also take a Word copy of the sheet as
+    // it is now, to correct something the form itself needs. The sheet is
+    // read when the copy is made: typing only marks the sheet changed, so a
+    // sheet read here would miss the latest edits.
+    final wordCopy =
+        _busy || _rows.isEmpty || !context.read<AppState>().canUseWordCopies
+        ? null
+        : WordCopyMenu(
+            copy: WordCopy(() {
+              final sheet = _current;
+              final unnamed = sheet.entries.where((e) => e.name.isEmpty);
+              if (unnamed.isNotEmpty) {
+                throw StateError(
+                  'every row needs a name (${unnamed.length} row(s) in '
+                  '${_campusKey(unnamed.first.campus)} are blank).',
+                );
+              }
+              return const PayrollDocumentService().generatePayroll(
+                sheet: sheet,
+                format: DocumentFormat.word,
+              );
+            }, note: 'Made from the sheet as it is now'),
+            color: AppTheme.maroon,
+          );
 
     if (isMobile) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          download,
+          if (wordCopy == null)
+            download
+          else
+            Row(children: [Expanded(child: download), wordCopy]),
           const SizedBox(height: 10),
           save,
           const SizedBox(height: 10),
@@ -931,7 +950,8 @@ class _PayrollSheetEditorState extends State<PayrollSheetEditor> {
       alignment: WrapAlignment.end,
       spacing: 8,
       runSpacing: 8,
-      children: [back, reload, save, download],
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [back, reload, save, download, ?wordCopy],
     );
   }
 

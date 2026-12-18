@@ -501,7 +501,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 onPressed: () =>
                     downloadFilledApplicationForm(context, application),
                 icon: Icons.download_rounded,
-                label: 'Download (.docx)',
+                label: 'Download',
                 busyLabel: 'Downloading…',
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.maroon,

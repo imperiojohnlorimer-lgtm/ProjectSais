@@ -8,21 +8,25 @@ import 'package:web/web.dart' as web;
 @JS('saisConfigureDocxFrame')
 external JSPromise<JSAny?> _configureDocxFrame(web.HTMLIFrameElement frame);
 
+@JS('saisRenderPdf')
+external JSPromise<JSAny?> _renderPdf(JSUint8Array bytes, web.HTMLElement into);
+
 @JS('saisRenderDocx')
 external JSPromise<JSAny?> _renderDocx(
   JSUint8Array bytes,
   web.HTMLIFrameElement frame,
 );
 
-/// The browser build: a PDF in the browser's own viewer, a Word file drawn by
-/// the vendored docx-preview (web/docx-preview/). See web/docx-preview/README.md
+/// The browser build: a PDF's pages drawn by the vendored pdf.js
+/// (web/vendor/pdfjs/; the browser's own viewer when that fails), a Word file
+/// drawn by the vendored docx-preview (web/docx-preview/). See web/docx-preview/README.md
 /// for why the Word file is drawn in a sandboxed frame.
 class WebDocumentView {
   const WebDocumentView._();
 
   static bool get isSupported => true;
 
-  static Widget pdf(Uint8List bytes) => _PdfFrame(bytes: bytes);
+  static Widget pdf(Uint8List bytes) => _PdfPages(bytes: bytes);
 
   static Widget docx(
     Uint8List bytes, {
@@ -80,6 +84,79 @@ class _PdfFrameState extends State<_PdfFrame> {
           ..height = '100%';
         frame.title = 'PDF preview';
         frame.src = _url;
+      },
+    );
+  }
+}
+
+Future<void>? _pdfScript;
+
+/// Loads the PDF drawing script the first time one is needed; a failed load
+/// can be tried again.
+Future<void> _loadPdfScript() {
+  return _pdfScript ??= () async {
+    final done = Completer<void>();
+    final script = web.HTMLScriptElement()..src = 'vendor/pdfjs/sais-pdf.js';
+    script.onload = ((web.Event _) => done.complete()).toJS;
+    script.onerror = ((web.Event _) => done.completeError(
+      StateError('The PDF viewer could not be loaded.'),
+    )).toJS;
+    web.document.head!.append(script);
+    try {
+      await done.future;
+    } catch (_) {
+      _pdfScript = null;
+      script.remove();
+      rethrow;
+    }
+  }();
+}
+
+/// A PDF's pages as pictures, one under the other (pdf.js). Phones' browsers
+/// often leave a PDF in a frame blank, so the frame is only the fallback.
+class _PdfPages extends StatefulWidget {
+  final Uint8List bytes;
+  const _PdfPages({required this.bytes});
+
+  @override
+  State<_PdfPages> createState() => _PdfPagesState();
+}
+
+class _PdfPagesState extends State<_PdfPages> {
+  bool _fallback = false;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  Future<void> _draw(web.HTMLDivElement box) async {
+    try {
+      await _loadPdfScript();
+      if (_disposed) return;
+      await _renderPdf(widget.bytes.toJS, box).toDart;
+    } catch (_) {
+      if (!_disposed) setState(() => _fallback = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_fallback) return _PdfFrame(bytes: widget.bytes);
+    return HtmlElementView.fromTagName(
+      tagName: 'div',
+      onElementCreated: (element) {
+        final box = element as web.HTMLDivElement;
+        box.style
+          ..width = '100%'
+          ..height = '100%'
+          ..overflow = 'auto'
+          ..backgroundColor = '#e2e8f0';
+        box.setAttribute('role', 'document');
+        box.setAttribute('aria-label', 'PDF preview');
+        _draw(box);
       },
     );
   }

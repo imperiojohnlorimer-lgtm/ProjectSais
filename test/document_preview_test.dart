@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -18,6 +19,15 @@ final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
 );
 final _pdf = Uint8List.fromList(ascii.encode('%PDF-1.7\n1 0 obj\n'));
+
+// The smallest package the preview takes for a Word file.
+final _docx = Uint8List.fromList(
+  ZipEncoder().encode(
+    Archive()
+      ..addFile(ArchiveFile.string('[Content_Types].xml', '<Types/>'))
+      ..addFile(ArchiveFile.string('word/document.xml', '<w:document/>')),
+  ),
+);
 
 void main() {
   test('a file name without an extension takes the stored file one', () {
@@ -192,9 +202,19 @@ void main() {
     expect(find.text('Download'), findsOneWidget);
   });
 
-  testWidgets('a PDF says it cannot be shown here when the build is not a '
-      'browser', (tester) async {
+  testWidgets('a PDF opens in the phone\'s own viewer when the build is not '
+      'a browser', (tester) async {
     await open(tester, fileName: 'resume.pdf', loader: () async => _pdf);
+    await tester.pump();
+
+    expect(find.textContaining('Open the PDF to read it'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Open'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+  });
+
+  testWidgets('a Word file says it cannot be shown here when the build is '
+      'not a browser', (tester) async {
+    await open(tester, fileName: 'form.docx', loader: () async => _docx);
     await tester.pump();
 
     expect(find.textContaining("can't show this file here"), findsOneWidget);

@@ -5,11 +5,14 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/pdf/application_form_pdf.dart';
 import '../models/models.dart';
 import '../utils/docx_repair.dart';
 
 /// Generates the filled official MarSU "Application Form for Student
-/// Assistantship" (.docx) from [assets/templates/application_form_template.docx].
+/// Assistantship": a PDF ([ApplicationFormPdf]), or a Word file filled from
+/// [assets/templates/application_form_template.docx] for a Word copy.
 class ApplicationFormDocumentService {
   const ApplicationFormDocumentService();
 
@@ -21,6 +24,42 @@ class ApplicationFormDocumentService {
   Future<ApplicationDocument> generateApplicationForm({
     required ApplicationFormData data,
     required String applicationId,
+    Uint8List? photoBytes,
+    String? photoExtension,
+    DocumentFormat format = kGeneratedFormat,
+  }) async {
+    final docBytes = format == DocumentFormat.pdf
+        ? await ApplicationFormPdf.build(data, photoBytes: photoBytes)
+        : await _wordFile(
+            data,
+            photoBytes: photoBytes,
+            photoExtension: photoExtension,
+          );
+
+    final baseName = data.fullNameDisplay.isEmpty
+        ? 'applicant'
+        : data.fullNameDisplay;
+    final safeName = baseName
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '')
+        .toLowerCase();
+
+    return ApplicationDocument(
+      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
+      applicationId: applicationId,
+      requirementName: Application.applicationFormDocument,
+      fileName:
+          'application-form-${safeName.isEmpty ? 'applicant' : safeName}'
+          '.${format.extension}',
+      uploadedAt: DateTime.now().toIso8601String(),
+      description: 'Filled Application Form for Student Assistantship',
+      fileSize: docBytes.lengthInBytes / (1024 * 1024),
+      bytes: docBytes,
+    );
+  }
+
+  Future<Uint8List> _wordFile(
+    ApplicationFormData data, {
     Uint8List? photoBytes,
     String? photoExtension,
   }) async {
@@ -81,7 +120,7 @@ class ApplicationFormDocumentService {
       '{{DATE_SUBMITTED}}': data.dateSubmitted.trim(),
     };
 
-    final docBytes = _fillTemplate(
+    return _fillTemplate(
       templateBytes,
       replacements,
       reasonsForAvailing: data.reasonsForAvailing.trim(),
@@ -89,25 +128,6 @@ class ApplicationFormDocumentService {
       organizations: data.organizations,
       photoBytes: photoBytes,
       photoExtension: photoExtension ?? 'jpeg',
-    );
-
-    final baseName = data.fullNameDisplay.isEmpty
-        ? 'applicant'
-        : data.fullNameDisplay;
-    final safeName = baseName
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
-        .replaceAll(RegExp(r'^-+|-+$'), '')
-        .toLowerCase();
-
-    return ApplicationDocument(
-      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
-      applicationId: applicationId,
-      requirementName: Application.applicationFormDocument,
-      fileName: 'application-form-${safeName.isEmpty ? 'applicant' : safeName}.docx',
-      uploadedAt: DateTime.now().toIso8601String(),
-      description: 'Filled Application Form for Student Assistantship',
-      fileSize: docBytes.lengthInBytes / (1024 * 1024),
-      bytes: docBytes,
     );
   }
 

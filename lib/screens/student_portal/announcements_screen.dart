@@ -1690,12 +1690,16 @@ class _ApplyDialogState extends State<ApplyDialog> {
       final formStoragePath =
           'applications/${authUid ?? user.id}/$uploadStamp/${randomObjectName(generatedForm.fileName)}';
       final formUrl = widget.fileUploader != null
-          ? await widget.fileUploader!(formBytes, formStoragePath, 'docx')
+          ? await widget.fileUploader!(
+              formBytes,
+              formStoragePath,
+              fileExtensionOf(generatedForm.fileName),
+            )
           : await SupabaseStorageService.instance.uploadDocument(
               bytes: formBytes,
               path: formStoragePath,
-              contentType: SupabaseStorageService.contentTypeForExtension(
-                'docx',
+              contentType: SupabaseStorageService.contentTypeForFileName(
+                generatedForm.fileName,
               ),
             );
       uploadedFormDoc = ApplicationDocument(
@@ -2486,7 +2490,7 @@ class _ApplyDialogState extends State<ApplyDialog> {
         const SizedBox(height: 4),
         const Text(
           'Fill out the official MarSU Application Form for Student '
-          'Assistantship. It will be saved as a filled Word document.',
+          'Assistantship. It will be saved as a filled PDF.',
           style: TextStyle(fontSize: 11, color: AppTheme.slate500, height: 1.4),
         ),
         const SizedBox(height: 10),

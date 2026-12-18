@@ -52,7 +52,8 @@ DTR/Accomplishment Reports, rehiring, documents and payroll.
 | `lib/models/models.dart` | Data classes (`User`, `Office`, `Announcement`, `Application`, `ScreeningRecord`, `AttendanceRecord`, `SkillMatch`, …). |
 | `lib/models/assistant_attendance.dart`, `payroll_requirements.dart`, `person_name.dart`, `task_template.dart`, `task_duty.dart` | Smaller models. |
 | `lib/services/firestore_service.dart` | Every Firestore read and write. Tests fake it by subclassing. |
-| `lib/services/*_document_service.dart` | Word (.docx) generation from templates. |
+| `lib/services/*_document_service.dart` | The generated forms (Contract, Endorsement Letter and Summary, Interview, DTR/Accomplishment Report, Performance Evaluation, Payroll, Application Form). Each takes a `DocumentFormat`: a PDF by default, or Word filled from `assets/templates/*.docx` for a Word copy. |
+| `lib/documents/` | The PDF forms: `document_format.dart` (`DocumentFormat`, `kGeneratedFormat`), `pdf/` (one builder per form, `PdfKit` page sizes and fonts, `PdfStrip` letterheads and footers, `PdfBits`), `fields/` (values shared by both formats). |
 | `lib/screens/app_shell.dart` | Staff shell: sidebar items per role (`_navItems`, `roles:`), `_buildBody` maps tab ids to screens. |
 | `lib/screens/student_portal/` | The Student role's portal. |
 | `lib/tour/` | The first-time tour (spotlight and pointing bubbles): steps per role, the overlay, the host that wraps each shell. See "First-time tour". |
@@ -87,8 +88,8 @@ Students apply **to be a Student Assistant**, never to an office.
    off the photo, the Android app has no reader so the student types it,
    and the Head's "Student ID checked" step covers both), the official
    **Application Form** (`ApplicationFormData`, `ApplicationFormDialog`,
-   auto-filled into `assets/templates/application_form_template.docx` via
-   `ApplicationFormDocumentService` and uploaded alongside the application
+   made into a PDF by `ApplicationFormDocumentService` (`ApplicationFormPdf`)
+   and uploaded alongside the application
    so both the Head and the applicant / Student Assistant can preview and
    download it), skills (from the Head's list or typed; typed ones take
    the Head's spelling) and one file per requirement. The Apply card
@@ -627,9 +628,29 @@ differ only in case.
   never says hiring is open (it can't know), invents no pay, hours or eligibility,
   and links the Privacy Notice. Link-preview tags live in `web/index.html`
   (`web/og-image.jpg` is 1200x630).
+- **Generated forms are PDFs.** Every form SAIS fills in is made as a PDF
+  (`kGeneratedFormat`): a finished copy, corrected by fixing the record in
+  SAIS and making the form again. The Head and the Admin get a Word copy on
+  the website only, made on the spot from the saved record and never stored:
+  pass a `WordCopy` (`lib/documents/word_copy.dart`; from `AppStateWordCopies`, e.g.
+  `wordCopyForApplicationDocument`, `wordCopyForForward`,
+  `wordCopyForApplicationForm`) to `showDocumentPreview`/`WordCopyMenu`
+  ("Word copy (for corrections)"). The DTR has no Word copy (its data isn't
+  stored; the Head returns it). Save a made file with `saveGeneratedFile`
+  (`lib/utils/save_file.dart`: website download, phone share sheet for PDFs)
+  and upload it with `SupabaseStorageService.contentTypeForFileName`, never a
+  hard-coded Word type (`test/pdf_content_type_guard_test.dart`). PDFs use the
+  standard Times/Helvetica fonts; a value with a character outside Latin-1
+  loads `assets/pdf/fonts/LiberationSans-Regular.ttf`. Letterheads and
+  footers are pictures cut from Word's print of each template
+  (`assets/pdf/*.jpg`). To compare a form with its Word version, run
+  `tool/pdf_forms/` (see its README). Older stored `.docx` files still open
+  in the preview.
 - **Opening stored files:** show a student's document with `showDocumentPreview`
   (`lib/widgets/document_preview.dart`), not by signing a link and leaving the app:
-  pictures, PDFs and `.docx` are shown in place, with Download inside the viewer.
+  pictures, PDFs and `.docx` are shown in place, with Download inside the viewer
+  (PDFs through the vendored pdf.js in `web/vendor/pdfjs/` on the website, the
+  phone's own viewer in the Android app).
   Word files are drawn in the browser by the vendored `web/docx-preview/` (never send
   them to an outside viewer); change anything there only with the check in
   `tool/docx_viewer_check/` (see its README note in `web/docx-preview/README.md`).

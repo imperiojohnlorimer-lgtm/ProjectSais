@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:projectsais/models/app_state.dart';
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/services/appointment_document_service.dart';
 import 'package:projectsais/services/endorsement_document_service.dart';
@@ -61,6 +62,7 @@ void main() {
             validityStart: 'December 01, 2026',
             validityEnd: 'December 31, 2026',
             endorsedByName: 'John Lori',
+            format: DocumentFormat.word,
           );
       final xml = _xml(doc);
       expect(xml, contains('1st Semester/ A.Y. 2026-2027'));
@@ -80,6 +82,7 @@ void main() {
             officeName: 'Registrar',
             campusName: 'Main Campus',
             courseProgram: '  ',
+            format: DocumentFormat.word,
           );
       final xml = _xml(doc);
       // Course, year, contact, validity, term, endorser contact and email.
@@ -98,6 +101,7 @@ void main() {
           supervisorRole: 'Supervisor',
           startDate: 'December 01, 2026',
           endDate: 'December 31, 2026',
+          format: DocumentFormat.word,
         );
     final xml = _xml(doc);
     expect(xml, contains('Registrar'));
@@ -128,6 +132,7 @@ void main() {
           ),
         ],
       ),
+      format: DocumentFormat.word,
     );
     final xml = _xml(doc);
     expect(xml, contains('VP Plata:'));
@@ -166,6 +171,7 @@ void main() {
         vpName: 'ANA REYES, PHD',
         headSwsName: 'PEDRO CRUZ',
       ),
+      format: DocumentFormat.word,
     );
     final xml = _xml(doc);
     expect(xml, contains('November 30, 2026'));
@@ -195,6 +201,7 @@ void main() {
             supervisorId: 'sup1',
             supervisorName: 'Jane Cruz',
           ),
+          format: DocumentFormat.word,
         );
     final xml = _xml(doc);
     expect(xml, contains('December 01, 2026'));

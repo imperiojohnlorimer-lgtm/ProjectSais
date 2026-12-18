@@ -1,5 +1,6 @@
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/services/appointment_document_service.dart';
 
@@ -36,6 +37,7 @@ void main() {
         supervisorRole: 'Office Supervisor',
         startDate: 'September 1, 2026',
         endDate: 'May 31, 2027',
+        format: DocumentFormat.word,
       );
 
       expect(generated.fileName, contains('contract-of-appointment'));
@@ -70,6 +72,7 @@ void main() {
         supervisorName: 'John Smith',
         officeName: 'Finance Office',
         campusName: 'Main Campus',
+        format: DocumentFormat.word,
       );
 
       expect(generated.fileName, contains('endorsement-letter'));
@@ -107,6 +110,7 @@ void main() {
         supervisorRole: 'Office Supervisor',
         startDate: 'September 1, 2026',
         endDate: 'May 31, 2027',
+        format: DocumentFormat.word,
       );
 
       final archive = ZipDecoder().decodeBytes(generated.bytes!);

@@ -810,17 +810,15 @@ extension AppStateApplicationsAndFolders on AppState {
     );
   }
 
-  Future<void> _generateApprovedApplicantDocument(
-    String applicationId, {
-    required bool includeContract,
-    required bool includeEndorsement,
+  /// Makes the Contract of Appointment ([contract]) or the Endorsement
+  /// Letter for approved application [app] from the current records, in
+  /// [format]. Not uploaded: see [_generateApprovedApplicantDocument], and
+  /// the Head's Word copy (`wordCopyForApplicationDocument`).
+  Future<ApplicationDocument> _approvalDocument(
+    Application app, {
+    required bool contract,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
-    final appIndex = applications.indexWhere((a) => a.id == applicationId);
-    if (appIndex < 0) return;
-
-    final app = applications[appIndex];
-    if (app.status != 'Approved' && app.status != 'Accepted') return;
-
     final applicant = users.firstWhere(
       (user) => user.id == app.applicantId,
       orElse: () => User(
@@ -850,63 +848,79 @@ extension AppStateApplicationsAndFolders on AppState {
         : (currentUser?.name ?? 'Office Supervisor');
     final supervisorRole = currentUser?.role ?? 'Supervisor';
 
-    ApplicationDocument? contractDocument;
-    ApplicationDocument? endorsementDocument;
     final period = appointmentPeriod();
     // What the applicant gave at screening, for a profile field left empty.
     final screening = screeningRecords
         .where((r) => r.applicationId == app.id)
         .firstOrNull;
 
-    if (includeContract) {
-      final rawContractDocument = await const AppointmentDocumentService()
-          .generateContractOfAppointment(
-            application: app,
-            applicant: applicant,
-            officeName: officeName,
-            supervisorName: supervisorName,
-            supervisorRole: supervisorRole,
-            startDate: AppointmentDocumentService.formatDate(period.start),
-            endDate: AppointmentDocumentService.formatDate(period.end),
-          );
-      contractDocument = await _uploadGeneratedDocument(rawContractDocument);
+    if (contract) {
+      return const AppointmentDocumentService().generateContractOfAppointment(
+        application: app,
+        applicant: applicant,
+        officeName: officeName,
+        supervisorName: supervisorName,
+        supervisorRole: supervisorRole,
+        startDate: AppointmentDocumentService.formatDate(period.start),
+        endDate: AppointmentDocumentService.formatDate(period.end),
+        format: format,
+      );
     }
+    return const AppointmentDocumentService().generateEndorsementLetter(
+      application: app,
+      applicant: applicant,
+      supervisorName: supervisorName,
+      officeName: officeName,
+      campusName: applicant.campus ?? 'Main Campus',
+      studentId: _firstFilled([
+        applicant.studentId,
+        app.studentNumber,
+        screening?.studentNumber,
+      ]),
+      courseProgram: _firstFilled([
+        applicant.courseProgram,
+        screening?.academicProgram,
+      ]),
+      yearLevel: _firstFilled([
+        applicant.yearLevel,
+        screening?.yearLevel,
+      ]),
+      contactNumber: _firstFilled([
+        applicant.phone,
+        screening?.contactInformation,
+      ]),
+      termLabel: '${period.semester}/ A.Y. ${period.academicYear}',
+      validityStart: AppointmentDocumentService.formatDate(period.start),
+      validityEnd: AppointmentDocumentService.formatDate(period.end),
+      // "Endorsed By" is whoever (the Head) is generating this document.
+      endorsedByName: currentUser?.name,
+      endorsedByContact: currentUser?.phone,
+      endorsedByEmail: currentUser?.email,
+      format: format,
+    );
+  }
 
+  Future<void> _generateApprovedApplicantDocument(
+    String applicationId, {
+    required bool includeContract,
+    required bool includeEndorsement,
+  }) async {
+    final appIndex = applications.indexWhere((a) => a.id == applicationId);
+    if (appIndex < 0) return;
+
+    final app = applications[appIndex];
+    if (app.status != 'Approved' && app.status != 'Accepted') return;
+
+    ApplicationDocument? contractDocument;
+    ApplicationDocument? endorsementDocument;
+    if (includeContract) {
+      contractDocument = await _uploadGeneratedDocument(
+        await _approvalDocument(app, contract: true),
+      );
+    }
     if (includeEndorsement) {
-      final rawEndorsementDocument = await const AppointmentDocumentService()
-          .generateEndorsementLetter(
-            application: app,
-            applicant: applicant,
-            supervisorName: supervisorName,
-            officeName: officeName,
-            campusName: applicant.campus ?? 'Main Campus',
-            studentId: _firstFilled([
-              applicant.studentId,
-              app.studentNumber,
-              screening?.studentNumber,
-            ]),
-            courseProgram: _firstFilled([
-              applicant.courseProgram,
-              screening?.academicProgram,
-            ]),
-            yearLevel: _firstFilled([
-              applicant.yearLevel,
-              screening?.yearLevel,
-            ]),
-            contactNumber: _firstFilled([
-              applicant.phone,
-              screening?.contactInformation,
-            ]),
-            termLabel: '${period.semester}/ A.Y. ${period.academicYear}',
-            validityStart: AppointmentDocumentService.formatDate(period.start),
-            validityEnd: AppointmentDocumentService.formatDate(period.end),
-            // "Endorsed By" is whoever (the Head) is generating this document.
-            endorsedByName: currentUser?.name,
-            endorsedByContact: currentUser?.phone,
-            endorsedByEmail: currentUser?.email,
-          );
       endorsementDocument = await _uploadGeneratedDocument(
-        rawEndorsementDocument,
+        await _approvalDocument(app, contract: false),
       );
     }
 
@@ -957,16 +971,18 @@ extension AppStateApplicationsAndFolders on AppState {
     final bytes = doc.bytes;
     if (bytes == null || bytes.isEmpty) return doc;
 
+    // The type comes from the made file's own name; a name with no allowed
+    // type is a mistake in SAIS, never stored under a guessed type.
+    final contentType = SupabaseStorageService.contentTypeForFileName(
+      doc.fileName,
+    );
     try {
-      final extension = doc.fileName.contains('.')
-          ? doc.fileName.split('.').last
-          : 'docx';
       final storagePath =
           'applications/${fb_auth.FirebaseAuth.instance.currentUser?.uid ?? currentUser?.id ?? 'user'}/${doc.applicationId}/${doc.id}/${randomObjectName(doc.fileName)}';
       final downloadUrl = await SupabaseStorageService.instance.uploadDocument(
         bytes: bytes,
         path: storagePath,
-        contentType: SupabaseStorageService.contentTypeForExtension(extension),
+        contentType: contentType,
       );
       return ApplicationDocument(
         id: doc.id,

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/application_form.dart';
 import 'package:projectsais/services/application_form_document_service.dart';
 
@@ -49,6 +50,7 @@ void main() {
           applicationId: 'app_1',
           photoBytes: Uint8List.fromList(List.filled(64, 1)),
           photoExtension: 'jpeg',
+          format: DocumentFormat.word,
         );
     final xml = _part(doc.bytes!, 'word/document.xml');
     expect(xml, isNot(contains(_xmlNs)));

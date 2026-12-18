@@ -4,10 +4,13 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/pdf/evaluation_pdf.dart';
 import '../models/models.dart';
 import 'appointment_document_service.dart';
 
-/// Generates the "Performance Evaluation for Student Assistants" document
+/// Generates the "Performance Evaluation for Student Assistants": a PDF
+/// drawn by [EvaluationPdf], or (the Head's Word copy) the Word file made
 /// by filling in the *actual* university-provided .docx template
 /// (assets/templates/performance_evaluation_template.docx) rather than
 /// hand-building OOXML. This preserves the letterhead, logo, footer, fonts,
@@ -58,7 +61,42 @@ class PerformanceEvaluationDocumentService {
 
   Future<ApplicationDocument> generatePerformanceEvaluation({
     required Evaluation evaluation,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
+    final dateOfRating = AppointmentDocumentService.formatSavedDate(
+      evaluation.dateOfRating,
+    );
+    final Uint8List docBytes;
+    if (format == DocumentFormat.pdf) {
+      docBytes = await EvaluationPdf.build(
+        evaluation,
+        dateOfRating: dateOfRating,
+      );
+    } else {
+      docBytes = await _wordFile(evaluation, dateOfRating);
+    }
+
+    final timestamp = DateTime.now().toUtc().toIso8601String();
+    final safeName = evaluation.studentName
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
+        .toLowerCase();
+    return ApplicationDocument(
+      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
+      applicationId: evaluation.id.isNotEmpty ? evaluation.id : evaluation.studentId,
+      requirementName: 'Performance Evaluation',
+      fileName:
+          'performance-evaluation-$safeName-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.${format.extension}',
+      uploadedAt: DateTime.now().toIso8601String(),
+      description:
+          'System-generated Performance Evaluation (${evaluation.term})',
+      fileSize: docBytes.lengthInBytes / (1024 * 1024),
+      bytes: docBytes,
+      storagePath: null,
+      downloadUrl: null,
+    );
+  }
+
+  Future<Uint8List> _wordFile(Evaluation evaluation, String dateOfRating) async {
     final templateBytes = (await rootBundle.load(_templateAssetPath))
         .buffer
         .asUint8List();
@@ -67,9 +105,7 @@ class PerformanceEvaluationDocumentService {
       '{{STUDENT_NAME}}': evaluation.studentName,
       '{{OFFICE_DEPT}}': evaluation.office,
       '{{PERIOD_COVERED}}': evaluation.periodCovered,
-      '{{DATE_OF_RATING}}': AppointmentDocumentService.formatSavedDate(
-        evaluation.dateOfRating,
-      ),
+      '{{DATE_OF_RATING}}': dateOfRating,
       '{{ELIGIBLE_YES_MARK}}': evaluation.eligibleForRehire ? '☒' : '☐',
       '{{ELIGIBLE_NO_MARK}}': evaluation.eligibleForRehire ? '☐' : '☒',
       '{{MARK_FIRST}}': termCheckMark(evaluation.term, 'First Semester'),
@@ -95,29 +131,10 @@ class PerformanceEvaluationDocumentService {
     });
     _fillRowTokens(replacements, 'OVERALL', evaluation.overallRating);
 
-    final docBytes = _fillTemplate(
+    return _fillTemplate(
       templateBytes,
       replacements,
       evaluation.departmentHeadComments,
-    );
-
-    final timestamp = DateTime.now().toUtc().toIso8601String();
-    final safeName = evaluation.studentName
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-')
-        .toLowerCase();
-    return ApplicationDocument(
-      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
-      applicationId: evaluation.id.isNotEmpty ? evaluation.id : evaluation.studentId,
-      requirementName: 'Performance Evaluation',
-      fileName:
-          'performance-evaluation-$safeName-${timestamp.replaceAll(RegExp(r'[^0-9]'), '')}.docx',
-      uploadedAt: DateTime.now().toIso8601String(),
-      description:
-          'System-generated Performance Evaluation (${evaluation.term})',
-      fileSize: docBytes.lengthInBytes / (1024 * 1024),
-      bytes: docBytes,
-      storagePath: null,
-      downloadUrl: null,
     );
   }
 
@@ -185,7 +202,10 @@ class PerformanceEvaluationDocumentService {
   /// the XML valid regardless of how many lines the comment has.
   String _replaceCommentsRun(String xml, String comments) {
     final pattern = RegExp(
-      r'<w:r(?: [^>]*)?><w:rPr>(.*?)</w:rPr><w:t[^>]*>\{\{DEPT_HEAD_COMMENTS\}\}</w:t></w:r>',
+      // The run's own formatting only: (.*?) alone could reach back to the
+      // document's first run, and a comment of several lines then repeated
+      // everything in between once per line.
+      r'<w:r(?: [^>]*)?><w:rPr>((?:(?!</w:rPr>).)*?)</w:rPr><w:t[^>]*>\{\{DEPT_HEAD_COMMENTS\}\}</w:t></w:r>',
     );
     return xml.replaceAllMapped(pattern, (match) {
       final rPr = match.group(1)!;

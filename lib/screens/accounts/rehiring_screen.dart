@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../models/rehire_answer.dart';
-import '../../services/supabase_storage_service.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/csv.dart';
 import '../../utils/csv_export.dart';
 import '../../utils/list_print.dart';
+import '../../widgets/document_preview.dart';
 import '../../widgets/export_list_button.dart';
 import '../../widgets/shared_widgets.dart';
 
@@ -1014,35 +1013,19 @@ class _RehiringScreenState extends State<RehiringScreen> {
     );
   }
 
-  Future<void> _downloadContract(RehireRecord record) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      // The stored URL is a signed one that expires, so ask for a fresh one
-      // from its storage path, or the path inside the saved link.
-      final url = await runWithBusy(
-        context,
-        () => SupabaseStorageService.instance.openableUrl(
-          path: record.contractStoragePath,
-          storedUrl: record.contractDownloadUrl,
-        ),
-        message: 'Opening the contract…',
-      );
-      if (url == null) {
-        throw Exception('This contract has no file attached.');
-      }
-      final opened = await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
-      if (!opened) throw Exception('The browser could not open the contract.');
-    } catch (e) {
-      AppSnackBar.showWithMessenger(
-        messenger,
-        'Unable to download: $e',
-        type: SnackType.warning,
-      );
-    }
-  }
+  /// Shows the contract in the preview (Download is there); the Head may
+  /// also get a Word copy on the website.
+  Future<void> _downloadContract(RehireRecord record) => showDocumentPreview(
+    context,
+    fileName: previewFileName(
+      record.contractFileName ?? 'Contract of Appointment',
+      storagePath: record.contractStoragePath,
+      storedUrl: record.contractDownloadUrl,
+    ),
+    storagePath: record.contractStoragePath,
+    storedUrl: record.contractDownloadUrl,
+    wordCopy: context.read<AppState>().wordCopyForRehireContract(record),
+  );
 }
 
 class _DecisionResult {

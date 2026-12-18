@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../models/recurring_schedule.dart';
@@ -15,9 +14,7 @@ import '../../widgets/shared_widgets.dart';
 import '../../services/dtr_accomplishment_report_document_service.dart';
 import '../../services/recurring_schedule_repository.dart';
 import '../../services/schedule_service.dart';
-import '../../utils/web_download_stub.dart'
-    if (dart.library.html) '../../utils/web_download.dart'
-    as web_download;
+import '../../utils/save_file.dart';
 
 /// A day's attendance [sessions] (earliest first) on the form's two pairs
 /// of IN/OUT columns. MORNING takes a stretch of hours starting before
@@ -72,7 +69,7 @@ import '../../utils/web_download_stub.dart'
 /// Supervisor screen: generate a student assistant's official
 /// "DTR/Accomplishment Report/Class Schedule" document for a given month,
 /// pre-filled from verified attendance (DTR) records, then editable and
-/// downloadable as a .docx — mirrors [PerformanceEvaluationScreen].
+/// downloadable as a PDF — mirrors [PerformanceEvaluationScreen].
 class DtrAccomplishmentReportScreen extends StatefulWidget {
   const DtrAccomplishmentReportScreen({super.key});
 
@@ -555,7 +552,7 @@ class _DtrAccomplishmentReportScreenState
 
 /// Full-page editor: shows the auto-populated 31-day DTR table (from
 /// verified attendance records) and the weekly class-schedule grid, both
-/// editable, then generates the filled .docx.
+/// editable, then generates the filled PDF.
 class _DtrReportBuilderScreen extends StatefulWidget {
   final Student student;
   final DateTime month;
@@ -1469,32 +1466,16 @@ class _DtrReportBuilderScreenState extends State<_DtrReportBuilderScreen> {
         throw Exception('Failed to generate the report document.');
       }
 
-      if (kIsWeb) {
-        web_download.WebDownloadUtils.downloadBytes(doc.fileName, bytes);
+      if (!mounted) return;
+      final outcome = await saveGeneratedFile(
+        context,
+        fileName: doc.fileName,
+        bytes: bytes,
+      );
+      if (outcome == SaveOutcome.downloaded) {
         messenger.showSnackBar(
           SnackBar(
             content: Text('Downloading ${doc.fileName}...'),
-            backgroundColor: AppTheme.emerald500,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-            margin: const EdgeInsets.all(16),
-          ),
-        );
-      } else {
-        final uri = Uri.dataFromBytes(
-          bytes,
-          mimeType:
-              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          parameters: {'filename': doc.fileName},
-        );
-        final opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-        if (!opened)
-          throw Exception('The browser could not open the document.');
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Opening ${doc.fileName}...'),
             backgroundColor: AppTheme.emerald500,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(

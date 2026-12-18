@@ -10,6 +10,7 @@ import '../../services/supabase_storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/file_names.dart';
 import '../../widgets/document_preview.dart';
+import '../../widgets/word_copy_menu.dart';
 import '../../widgets/shared_widgets.dart';
 
 /// Head-only screen that consolidates every document tied to a student
@@ -56,6 +57,9 @@ class _DocEntry {
   final DateTime sortDate;
   final String? documentId;
 
+  /// The Word copy the Head may make of it, when it's a generated form.
+  final WordCopy? wordCopy;
+
   _DocEntry({
     required this.studentKey,
     required this.studentName,
@@ -72,6 +76,7 @@ class _DocEntry {
     this.bytes,
     this.reviewed,
     this.documentId,
+    this.wordCopy,
   }) : fileName = fileName ?? title;
 }
 
@@ -194,6 +199,7 @@ class _StudentDocumentsScreenState extends State<StudentDocumentsScreen> {
             downloadUrl: doc.downloadUrl,
             storagePath: doc.storagePath,
             bytes: doc.bytes,
+            wordCopy: state.wordCopyForApplicationDocument(app, doc),
           ),
         );
       }
@@ -222,6 +228,7 @@ class _StudentDocumentsScreenState extends State<StudentDocumentsScreen> {
           downloadUrl: fwd.downloadUrl,
           storagePath: fwd.storagePath,
           reviewed: fwd.reviewed,
+          wordCopy: state.wordCopyForForward(fwd),
         ),
       );
     }
@@ -250,6 +257,12 @@ class _StudentDocumentsScreenState extends State<StudentDocumentsScreen> {
           downloadUrl: doc.downloadUrl,
           storagePath: doc.filePath,
           documentId: isContract ? null : doc.id,
+          wordCopy: isContract
+              ? state.rehireRecords
+                    .where((r) => r.contractDocumentId == doc.id)
+                    .map(state.wordCopyForRehireContract)
+                    .firstOrNull
+              : null,
         ),
       );
     }
@@ -352,6 +365,7 @@ class _StudentDocumentsScreenState extends State<StudentDocumentsScreen> {
     storagePath: entry.storagePath,
     storedUrl: entry.downloadUrl,
     bytes: entry.bytes,
+    wordCopy: entry.wordCopy,
   );
 
   @override

@@ -8,6 +8,7 @@ import 'package:projectsais/models/models.dart';
 import 'package:projectsais/screens/accounts/applicant_screening_screen.dart';
 import 'package:projectsais/services/firestore_service.dart';
 import 'package:projectsais/theme/app_theme.dart';
+import 'package:projectsais/utils/save_file.dart';
 
 import 'support/account_writes.dart';
 
@@ -181,6 +182,14 @@ void main() {
   testWidgets('Generate & Download waits, then reports a failure in the form', (
     tester,
   ) async {
+    // Saving waits until the test lets it fail.
+    final saving = Completer<SaveOutcome>();
+    var asked = false;
+    debugFileSaver = (name, bytes) {
+      asked = true;
+      return saving.future;
+    };
+    addTearDown(() => debugFileSaver = null);
     await pumpPage(tester, [_assistant(1)]);
     await tester.tap(find.text('Endorsement Summary'));
     await tester.pumpAndSettle();
@@ -193,13 +202,51 @@ void main() {
     await tester.pump();
     expect(find.text('Generating…'), findsOneWidget);
 
-    // The Word template loads from the app's assets for real; opening the
-    // file has no platform behind it here, which is the failure shown.
-    for (
-      var i = 0;
-      i < 50 && find.text('Generating…').evaluate().isNotEmpty;
-      i++
-    ) {
+    // The letter is drawn for real, then handed to the saving step.
+    for (var i = 0; i < 50 && !asked; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
+    expect(asked, isTrue);
+    expect(find.text('Generating…'), findsOneWidget);
+
+    // Saving it fails, which is the failure shown.
+    saving.completeError(Exception('disk full'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Generate & Download'), findsOneWidget);
+    // Past the document: it failed saving the file.
+    expect(
+      find.textContaining('Could not generate document: Exception: disk full'),
+      findsOneWidget,
+    );
+    expect(dialogTitle, findsOneWidget);
+    // The letter was made before saving it failed: the names are kept.
+    expect(store.signatories?.campusDirectorName, 'DIRECTOR NAME');
+    expect(store.signatories?.vpName, EndorsementSignatories.defaultVpName);
+  });
+
+  testWidgets('Generate & Download saves the PDF and closes the form', (
+    tester,
+  ) async {
+    String? saved;
+    debugFileSaver = (name, bytes) async {
+      saved = name;
+      return SaveOutcome.downloaded;
+    };
+    addTearDown(() => debugFileSaver = null);
+    await pumpPage(tester, [_assistant(1)]);
+    await tester.tap(find.text('Endorsement Summary'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Campus Director Name'),
+      'DIRECTOR NAME',
+    );
+
+    await tester.tap(find.text('Generate & Download'));
+    for (var i = 0; i < 50 && saved == null; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
@@ -207,18 +254,9 @@ void main() {
     }
     await tester.pumpAndSettle();
 
-    expect(find.text('Generate & Download'), findsOneWidget);
-    // Past the template and the document: it failed opening the file.
-    expect(
-      find.textContaining(
-        'Could not generate document: MissingPluginException',
-      ),
-      findsOneWidget,
-    );
-    expect(dialogTitle, findsOneWidget);
-    // The letter was made before opening it failed: the names are kept.
-    expect(store.signatories?.campusDirectorName, 'DIRECTOR NAME');
-    expect(store.signatories?.vpName, EndorsementSignatories.defaultVpName);
+    expect(saved, endsWith('.pdf'));
+    expect(find.text('Generated $saved'), findsOneWidget);
+    expect(dialogTitle, findsNothing);
   });
 
   testWidgets('starts with the usual officials and the current term', (

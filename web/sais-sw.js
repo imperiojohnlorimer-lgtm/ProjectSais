@@ -45,6 +45,10 @@ const CORE_FILES = [
   'assets/AssetManifest.bin.json',
   'assets/FontManifest.json',
   'vendor/zxing/zxing-library-0.21.3.min.js',
+  // The PDF preview (lib/utils/web_document_view_web.dart).
+  'vendor/pdfjs/sais-pdf.js',
+  'vendor/pdfjs/pdf-6.5.438.min.js',
+  'vendor/pdfjs/pdf-6.5.438.worker.min.js',
 ];
 
 // Never handled here: the push worker, this worker, and Firebase Hosting's

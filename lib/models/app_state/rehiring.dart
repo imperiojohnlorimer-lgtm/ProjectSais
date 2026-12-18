@@ -390,39 +390,7 @@ extension AppStateRehiring on AppState {
     Office office,
   ) async {
     final today = DateTime.now();
-    final termStart = RehireRecord.termStart(
-      record.academicYear,
-      record.semester,
-    );
-    final startDate = termStart == null || termStart.isBefore(today)
-        ? today
-        : termStart;
-    // The term's last day; a term already over keeps the words instead, so
-    // the contract never ends before it starts.
-    final termEnd = RehireRecord.termEnd(record.academicYear, record.semester);
-    final endDate = termEnd == null || termEnd.isBefore(startDate)
-        ? 'End of ${record.termLabel}'
-        : AppointmentDocumentService.formatDate(termEnd);
-    final raw = await const AppointmentDocumentService()
-        .generateContractOfAppointment(
-          application: Application(
-            id: record.id,
-            announcementId: '',
-            announcementTitle: 'Rehire - ${record.termLabel}',
-            applicantId: user.id,
-            applicantName: user.name,
-            appliedAt: record.decidedAt,
-            status: 'Approved',
-          ),
-          applicant: user,
-          officeName: office.name,
-          supervisorName: office.headNames.isNotEmpty
-              ? office.headNames.join(', ')
-              : 'Office Supervisor',
-          supervisorRole: 'Supervisor',
-          startDate: AppointmentDocumentService.formatDate(startDate),
-          endDate: endDate,
-        );
+    final raw = await _rehireContractDocument(record, user, office, today);
     final bytes = raw.bytes;
     if (bytes == null || bytes.isEmpty) {
       throw Exception('The contract document came out empty.');
@@ -439,7 +407,7 @@ extension AppStateRehiring on AppState {
     final downloadUrl = await SupabaseStorageService.instance.uploadDocument(
       bytes: bytes,
       path: storagePath,
-      contentType: SupabaseStorageService.contentTypeForExtension('docx'),
+      contentType: SupabaseStorageService.contentTypeForFileName(raw.fileName),
     );
 
     final document = Document(
@@ -466,6 +434,51 @@ extension AppStateRehiring on AppState {
       contractStoragePath: storagePath,
       contractDownloadUrl: downloadUrl,
     );
+  }
+
+  /// The Contract of Appointment for [record]'s new term, made (not stored)
+  /// in [format] as of [today].
+  Future<ApplicationDocument> _rehireContractDocument(
+    RehireRecord record,
+    User user,
+    Office office,
+    DateTime today, {
+    DocumentFormat format = kGeneratedFormat,
+  }) {
+    final termStart = RehireRecord.termStart(
+      record.academicYear,
+      record.semester,
+    );
+    final startDate = termStart == null || termStart.isBefore(today)
+        ? today
+        : termStart;
+    // The term's last day; a term already over keeps the words instead, so
+    // the contract never ends before it starts.
+    final termEnd = RehireRecord.termEnd(record.academicYear, record.semester);
+    final endDate = termEnd == null || termEnd.isBefore(startDate)
+        ? 'End of ${record.termLabel}'
+        : AppointmentDocumentService.formatDate(termEnd);
+    return const AppointmentDocumentService()
+        .generateContractOfAppointment(
+          application: Application(
+            id: record.id,
+            announcementId: '',
+            announcementTitle: 'Rehire - ${record.termLabel}',
+            applicantId: user.id,
+            applicantName: user.name,
+            appliedAt: record.decidedAt,
+            status: 'Approved',
+          ),
+          applicant: user,
+          officeName: office.name,
+          supervisorName: office.headNames.isNotEmpty
+              ? office.headNames.join(', ')
+              : 'Office Supervisor',
+          supervisorRole: 'Supervisor',
+          startDate: AppointmentDocumentService.formatDate(startDate),
+          endDate: endDate,
+          format: format,
+        );
   }
 
   /// Puts a rehire decision into effect on the roster. Safe to run more

@@ -2,8 +2,37 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/dtr_accomplishment_report.dart';
 import 'package:projectsais/services/dtr_accomplishment_report_document_service.dart';
+
+import 'support/pdf_text.dart';
+
+const _data = DtrAccomplishmentReportData(
+  studentId: 'student_1',
+  studentName: 'Charlie A. Sample',
+  department: 'Registrar',
+  studentSignatureName: 'EDITED STUDENT NAME',
+  supervisorName: 'EDITED SUPERVISOR NAME',
+  approverName: 'EDITED APPROVER NAME',
+  monthYearLabel: 'September 01–30, 2026',
+  days: [
+    DtrDayEntry(
+      day: 1,
+      amIn: '7:58 AM',
+      amOut: '12:00 PM',
+      totalHours: 4,
+      note: 'Filed the enrollment forms',
+    ),
+  ],
+  classSchedule: [
+    DtrClassScheduleEntry(
+      course: 'IT 101',
+      units: '3',
+      monday: '8:00-9:30 AM',
+    ),
+  ],
+);
 
 /// Reads the generated .docx back out as the text Word would render, so a
 /// test can assert on what actually lands on the page rather than on the
@@ -17,20 +46,30 @@ String _documentXml(List<int> bytes) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized(); // loads the template asset
 
-  test('sign-off names reach the generated document', () async {
+  test('the DTR is a PDF with the times, tasks and sign-off names', () async {
+    uncompressedPdfs(addTearDown);
+    final doc = await const DtrAccomplishmentReportDocumentService()
+        .generateDtrAccomplishmentReport(data: _data);
+    expect(doc.fileName, endsWith('.pdf'));
+    final text = pdfText(doc.bytes!);
+    expect(text, contains('September 01-30, 2026'));
+    expect(text, contains('7:58 AM'));
+    expect(text, contains('4.0'));
+    expect(text, contains('Filed the enrollment forms'));
+    expect(text, contains('IT 101'));
+    expect(text, contains('Total No. of Hours'));
+    expect(text, contains('EDITED STUDENT NAME'));
+    expect(text, contains('EDITED SUPERVISOR NAME'));
+    expect(text, contains('EDITED APPROVER NAME'));
+    // Day 31 is always on the form.
+    expect(text, contains(' 31 '));
+  });
+
+  test('sign-off names reach the Word layout too', () async {
     final doc = await const DtrAccomplishmentReportDocumentService()
         .generateDtrAccomplishmentReport(
-          data: const DtrAccomplishmentReportData(
-            studentId: 'student_1',
-            studentName: 'Charlie A. Matining',
-            department: 'Registrar',
-            studentSignatureName: 'EDITED STUDENT NAME',
-            supervisorName: 'EDITED SUPERVISOR NAME',
-            approverName: 'EDITED APPROVER NAME',
-            monthYearLabel: 'September 01–30, 2026',
-            days: [],
-            classSchedule: [],
-          ),
+          data: _data,
+          format: DocumentFormat.word,
         );
 
     final xml = _documentXml(doc.bytes!);

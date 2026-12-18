@@ -45,3 +45,12 @@ String randomObjectName(String originalName, {Random? random}) {
   ]);
   return '$name$extension';
 }
+
+/// [fileName]'s extension in lower case, without the dot ("pdf"), or
+/// empty when it has none.
+String fileExtensionOf(String fileName) {
+  final dot = fileName.lastIndexOf('.');
+  final slash = fileName.lastIndexOf('/');
+  if (dot < 0 || dot < slash) return '';
+  return fileName.substring(dot + 1).toLowerCase();
+}

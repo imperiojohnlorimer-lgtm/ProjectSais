@@ -7,9 +7,9 @@ import '../../models/app_state.dart';
 import '../../models/models.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
-import '../../utils/web_download_stub.dart'
-    if (dart.library.html) '../../utils/web_download.dart'
-    as web_download;
+import '../../documents/document_format.dart';
+import '../../utils/save_file.dart';
+import '../../widgets/word_copy_menu.dart';
 import '../../widgets/application_status.dart';
 import '../../widgets/shared_widgets.dart';
 import 'applications_screen.dart';
@@ -582,6 +582,8 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(child: _downloadAction(record)),
+              if (_wordCopyOf(record) case final copy?)
+                WordCopyMenu(copy: copy, color: AppTheme.slate600),
             ],
           ),
           if (isWaitlisted && linkedApplication != null) ...[
@@ -2065,6 +2067,8 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
               Icons.download_outlined,
               () => _downloadResult(activeRecord!),
             ),
+            if (_wordCopyOf(activeRecord!) case final copy?)
+              WordCopyMenu(copy: copy, color: AppTheme.slate600),
           ],
         ],
       ),
@@ -2480,27 +2484,50 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
     return path.substring(dot + 1).toLowerCase();
   }
 
+  /// The Interview and Assessment Form for [record], in [format].
+  Future<ApplicationDocument> _makeResult(
+    ScreeningRecord record, {
+    DocumentFormat format = kGeneratedFormat,
+  }) async {
+    final state = context.read<AppState>();
+    final photo = await _applicantPhotoForDownload(record);
+    final signatories = await state.loadEndorsementSignatories();
+    return const ScreeningDocumentService().generateScreeningResult(
+      record: record,
+      academicYear: state.academicYear,
+      signatories: signatories,
+      photoBytes: photo?.bytes,
+      photoExtension: photo?.extension,
+      format: format,
+    );
+  }
+
+  /// The Head's and the Admin's Word copy of [record]'s form, on the
+  /// website; null elsewhere.
+  WordCopy? _wordCopyOf(ScreeningRecord record) =>
+      context.read<AppState>().canUseWordCopies
+      ? WordCopy(
+          () => _makeResult(record, format: DocumentFormat.word),
+          note: 'Made from the screening record as saved',
+        )
+      : null;
+
   Future<void> _downloadResult(ScreeningRecord record) async {
     if (generatingResult) return;
     setState(() => generatingResult = true);
     try {
-      final state = context.read<AppState>();
-      final photo = await _applicantPhotoForDownload(record);
-      final signatories = await state.loadEndorsementSignatories();
-      final document = await const ScreeningDocumentService()
-          .generateScreeningResult(
-            record: record,
-            academicYear: state.academicYear,
-            signatories: signatories,
-            photoBytes: photo?.bytes,
-            photoExtension: photo?.extension,
-          );
+      final document = await _makeResult(record);
       final bytes = document.bytes;
       if (bytes == null || bytes.isEmpty) {
         throw StateError('The generated document is empty.');
       }
-      _triggerWebDownload(document.fileName, bytes);
-      if (mounted) {
+      if (!mounted) return;
+      final outcome = await saveGeneratedFile(
+        context,
+        fileName: document.fileName,
+        bytes: bytes,
+      );
+      if (mounted && outcome != SaveOutcome.unsupported) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Downloading ${document.fileName}...'),
@@ -2531,9 +2558,6 @@ class _ApplicantScreeningScreenState extends State<ApplicantScreeningScreen> {
       if (mounted) setState(() => generatingResult = false);
     }
   }
-
-  void _triggerWebDownload(String fileName, Uint8List bytes) =>
-      web_download.WebDownloadUtils.downloadBytes(fileName, bytes);
 
   /// Saving also decides the application from the recommendation, and an
   /// approval promotes the applicant. One already approved keeps that

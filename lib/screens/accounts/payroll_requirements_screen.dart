@@ -1401,6 +1401,7 @@ class _RequirementTileState extends State<_RequirementTile> {
         ),
         storagePath: file.storagePath,
         storedUrl: file.downloadUrl,
+        wordCopy: context.read<AppState>().wordCopyForFileRef(file.ref),
       );
     } finally {
       if (mounted) setState(() => _opening = null);

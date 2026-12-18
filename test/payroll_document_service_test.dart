@@ -2,8 +2,11 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:projectsais/documents/document_format.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/services/payroll_document_service.dart';
+
+import 'support/pdf_text.dart';
 
 PayrollRecord _record(
   int i, {
@@ -51,6 +54,7 @@ PayrollSheet _sheet(List<PayrollRecord> records) => PayrollSheet.fromRecords(
 Future<String> _documentXml(PayrollSheet sheet) async {
   final doc = await const PayrollDocumentService().generatePayroll(
     sheet: sheet,
+    format: DocumentFormat.word,
   );
   expect(doc.fileName, startsWith('hourly-wage-payroll-'));
   expect(doc.fileName, endsWith('.docx'));
@@ -276,6 +280,43 @@ void main() {
       expect(xml, contains('>1,387.50<'));
       // A month with no hours doesn't widen the range.
       expect(xml, contains('>Nov. 2025<'));
+    });
+  });
+
+  group('Payroll PDF', () {
+    test('one sheet: rows, totals and signatories', () async {
+      uncompressedPdfs(addTearDown);
+      final doc = await const PayrollDocumentService().generatePayroll(
+        sheet: _sheet([
+          _record(1, campus: 'Gasan Campus'),
+          _record(2, campus: 'Boac Campus'),
+        ]),
+      );
+      expect(doc.fileName, endsWith('.pdf'));
+      final text = pdfText(doc.bytes!);
+      expect(text, contains('HOURLY WAGE PAYROLL'));
+      expect(text, contains('Student 01'));
+      expect(text, contains('4,000.00'));
+      expect(text, contains(PayrollSheet.defaultSignatories.last.name));
+      expect(text, isNot(contains('CARRIED FORWARD')));
+      expect(text.indexOf('Boac Campus'), lessThan(text.indexOf('Gasan Campus')));
+    });
+
+    test('long payrolls carry their totals to the next sheet', () async {
+      uncompressedPdfs(addTearDown);
+      final doc = await const PayrollDocumentService().generatePayroll(
+        sheet: _sheet([
+          for (var i = 1; i <= 30; i++) _record(i, campus: 'Boac Campus'),
+          for (var i = 31; i <= 40; i++) _record(i, campus: 'Torrijos Campus'),
+        ]),
+      );
+      final text = pdfText(doc.bytes!);
+      expect(_count(text, 'TOTAL CARRIED FORWARD'), 1);
+      expect(_count(text, 'TOTAL BROUGHT FORWARD'), 1);
+      expect(_count(text, 'HOURLY WAGE PAYROLL'), 2);
+      expect(_count(text, 'APPROVED FOR PAYMENT'), 2);
+      expect(text, contains('46,000.00'));
+      expect(text, contains('80,000.00'));
     });
   });
 }

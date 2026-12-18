@@ -5,6 +5,7 @@ import 'package:projectsais/models/app_state.dart';
 import 'package:projectsais/models/models.dart';
 import 'package:projectsais/screens/supervisor/performance_evaluation_screen.dart';
 import 'package:projectsais/services/firestore_service.dart';
+import 'package:projectsais/utils/save_file.dart';
 
 void main() {
   testWidgets('Download shows it is preparing the file until it is done', (
@@ -13,6 +14,12 @@ void main() {
     tester.view.physicalSize = const Size(420, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
+    String? saved;
+    debugFileSaver = (name, bytes) async {
+      saved = name;
+      return SaveOutcome.downloaded;
+    };
+    addTearDown(() => debugFileSaver = null);
 
     final state = AppState(firestoreService: FirestoreService());
     state.currentUser = User(
@@ -76,13 +83,19 @@ void main() {
     expect(find.text('Download'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    // The Word template loads from the app's assets for real.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(seconds: 2)),
-    );
+    // The PDF is drawn for real.
+    for (var i = 0; i < 50 && saved == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
     await tester.pump();
     await tester.pump();
 
+    expect(saved, endsWith('.pdf'));
+    expect(find.text('Downloading $saved...'), findsOneWidget);
+    expect(find.textContaining('Could not generate'), findsNothing);
     expect(find.text('Download'), findsOneWidget);
     expect(find.text('Preparing…'), findsNothing);
   });

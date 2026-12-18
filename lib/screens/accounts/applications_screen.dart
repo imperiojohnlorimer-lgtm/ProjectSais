@@ -1,17 +1,14 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../models/app_state.dart';
+import '../../documents/document_format.dart';
 import '../../models/models.dart';
 import '../../services/endorsement_document_service.dart';
 import '../../theme/app_snackbar.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/csv_export.dart';
 import '../../utils/philippine_dates.dart';
-import '../../utils/web_download_stub.dart'
-    if (dart.library.html) '../../utils/web_download.dart'
-    as web_download;
+import '../../utils/save_file.dart';
 import '../../widgets/application_form_actions.dart';
 import '../../widgets/application_status.dart';
 import '../../widgets/class_schedule_summary.dart';
@@ -20,6 +17,7 @@ import '../../widgets/focus_highlight.dart';
 import '../../utils/list_print.dart';
 import '../../widgets/export_list_button.dart';
 import '../../widgets/shared_widgets.dart';
+import '../../widgets/word_copy_menu.dart';
 
 /// The spreadsheet rows for [apps] as listed (filters and order applied).
 /// Department and campus come from the applicant's profile and are blank when
@@ -1065,6 +1063,65 @@ class EndorsementSummaryButton extends StatelessWidget {
     // would sit behind it.
     String? generateError;
 
+    // The letter's details as filled in, or null (and the reason shown)
+    // when something it can't go without is blank.
+    EndorsementData? collect(StateSetter setDialog) {
+      if (generateError != null) setDialog(() => generateError = null);
+      // A letter with a blank addressee or date can't be sent.
+      final missing = [
+        if (dateCtrl.text.trim().isEmpty) 'Date',
+        if (effectivePeriodCtrl.text.trim().isEmpty) 'Effective Period',
+        if (vpNameCtrl.text.trim().isEmpty) 'VP Name',
+        if (campusDirectorCtrl.text.trim().isEmpty) 'Campus Director Name',
+        if (headSwsCtrl.text.trim().isEmpty) 'Head, Student Welfare Services',
+        if (preparedByNameCtrl.text.trim().isEmpty) 'Prepared By (Name)',
+      ];
+      if (missing.isNotEmpty) {
+        setDialog(() => generateError = 'Fill in: ${missing.join(', ')}.');
+        return null;
+      }
+      final entries = <EndorsementEntry>[
+        for (var i = 0; i < approved.length; i++)
+          EndorsementEntry(
+            saNumber: saIds[i],
+            name: approved[i].applicantName,
+            office: officeCtrls[i].text.trim(),
+            supervisor: supervisorCtrls[i].text.trim(),
+          ),
+      ];
+      return EndorsementData(
+        date: dateCtrl.text.trim(),
+        semester: semesterCtrl.text.trim(),
+        academicYear: academicYearCtrl.text.trim(),
+        effectivePeriod: effectivePeriodCtrl.text.trim(),
+        batchLabel: batchLabelCtrl.text.trim(),
+        vpName: vpNameCtrl.text.trim(),
+        campusDirectorName: campusDirectorCtrl.text.trim(),
+        headSwsName: headSwsCtrl.text.trim(),
+        preparedByName: preparedByNameCtrl.text.trim(),
+        preparedByTitle: preparedByTitleCtrl.text.trim(),
+        entries: entries,
+        vpSurname: vpSurnameCtrl.text.trim().isNotEmpty
+            ? vpSurnameCtrl.text.trim()
+            : EndorsementSignatories.surnameOf(vpNameCtrl.text),
+      );
+    }
+
+    // The Head on the website may take a Word copy of the letter as filled
+    // in, to correct something the form itself needs.
+    WordCopy? wordCopy(StateSetter setDialog) => state.canUseWordCopies
+        ? WordCopy(() async {
+            final data = collect(setDialog);
+            if (data == null) {
+              throw StateError('Fill in the letter first.');
+            }
+            return const EndorsementDocumentService().generateEndorsement(
+              data: data,
+              format: DocumentFormat.word,
+            );
+          }, note: 'Made from the details as filled in')
+        : null;
+
     Future<void> generate(
       BuildContext dialogContext,
       StateSetter setDialog,
@@ -1078,48 +1135,9 @@ class EndorsementSummaryButton extends StatelessWidget {
         }
       }
 
-      if (generateError != null) setDialog(() => generateError = null);
-      // A letter with a blank addressee or date can't be sent.
-      final missing = [
-        if (dateCtrl.text.trim().isEmpty) 'Date',
-        if (effectivePeriodCtrl.text.trim().isEmpty) 'Effective Period',
-        if (vpNameCtrl.text.trim().isEmpty) 'VP Name',
-        if (campusDirectorCtrl.text.trim().isEmpty) 'Campus Director Name',
-        if (headSwsCtrl.text.trim().isEmpty) 'Head, Student Welfare Services',
-        if (preparedByNameCtrl.text.trim().isEmpty) 'Prepared By (Name)',
-      ];
-      if (missing.isNotEmpty) {
-        setDialog(() => generateError = 'Fill in: ${missing.join(', ')}.');
-        return;
-      }
+      final data = collect(setDialog);
+      if (data == null) return;
       try {
-        final entries = <EndorsementEntry>[
-          for (var i = 0; i < approved.length; i++)
-            EndorsementEntry(
-              saNumber: saIds[i],
-              name: approved[i].applicantName,
-              office: officeCtrls[i].text.trim(),
-              supervisor: supervisorCtrls[i].text.trim(),
-            ),
-        ];
-
-        final data = EndorsementData(
-          date: dateCtrl.text.trim(),
-          semester: semesterCtrl.text.trim(),
-          academicYear: academicYearCtrl.text.trim(),
-          effectivePeriod: effectivePeriodCtrl.text.trim(),
-          batchLabel: batchLabelCtrl.text.trim(),
-          vpName: vpNameCtrl.text.trim(),
-          campusDirectorName: campusDirectorCtrl.text.trim(),
-          headSwsName: headSwsCtrl.text.trim(),
-          preparedByName: preparedByNameCtrl.text.trim(),
-          preparedByTitle: preparedByTitleCtrl.text.trim(),
-          entries: entries,
-          vpSurname: vpSurnameCtrl.text.trim().isNotEmpty
-              ? vpSurnameCtrl.text.trim()
-              : EndorsementSignatories.surnameOf(vpNameCtrl.text),
-        );
-
         final doc = await const EndorsementDocumentService()
             .generateEndorsement(data: data);
         final bytes = doc.bytes;
@@ -1139,20 +1157,12 @@ class EndorsementSummaryButton extends StatelessWidget {
           ),
         );
 
-        if (kIsWeb) {
-          web_download.WebDownloadUtils.downloadBytes(doc.fileName, bytes);
-        } else {
-          final uri = Uri.dataFromBytes(
-            bytes,
-            mimeType:
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            parameters: {'filename': doc.fileName},
-          );
-          final opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-          if (!opened) {
-            throw Exception('The browser could not open the document.');
-          }
-        }
+        if (!dialogContext.mounted) return;
+        final outcome = await saveGeneratedFile(
+          dialogContext,
+          fileName: doc.fileName,
+          bytes: bytes,
+        );
 
         // Closes this dialog only: not whatever is on top if it was
         // dismissed while the file was being made.
@@ -1160,7 +1170,9 @@ class EndorsementSummaryButton extends StatelessWidget {
             ModalRoute.of(dialogContext)?.isCurrent == true) {
           Navigator.pop(dialogContext);
         }
-        say('Generated ${doc.fileName}', AppTheme.emerald500);
+        if (outcome == SaveOutcome.downloaded) {
+          say('Generated ${doc.fileName}', AppTheme.emerald500);
+        }
       } catch (e) {
         fail(e);
       }
@@ -1360,28 +1372,35 @@ class EndorsementSummaryButton extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: AsyncButton(
-                          onPressed: () => generate(dialogContext, setDialog),
-                          icon: Icons.download_rounded,
-                          label: 'Generate & Download',
-                          busyLabel: 'Generating…',
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.maroon,
-                            foregroundColor: Colors.white,
-                            textStyle: const TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 50,
+                              child: AsyncButton(
+                                onPressed: () => generate(dialogContext, setDialog),
+                                icon: Icons.download_rounded,
+                                label: 'Generate & Download',
+                                busyLabel: 'Generating…',
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.maroon,
+                                  foregroundColor: Colors.white,
+                                  textStyle: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  elevation: 0,
+                                ),
+                              ),
                             ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            elevation: 0,
                           ),
-                        ),
+                          if (wordCopy(setDialog) case final copy?)
+                            WordCopyMenu(copy: copy, color: AppTheme.maroon),
+                        ],
                       ),
                     ],
                   ),
@@ -1895,8 +1914,8 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
                     // check one against the other before screening.
                     _studentIdSection(applicant),
                     const SizedBox(height: 16),
-                    // The filled official Application Form (.docx), ready to view
-                    // or download.
+                    // The filled official Application Form, ready to view or
+                    // download.
                     if (app.applicationFormDoc != null ||
                         app.applicationForm != null) ...[
                       _applicationFormSection(),
@@ -2197,6 +2216,7 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
 
   Widget _applicationFormSection() {
     final form = app.applicationForm;
+    final wordCopy = state.wordCopyForApplicationForm(app);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -2245,7 +2265,11 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
             runSpacing: 8,
             children: [
               OutlinedButton.icon(
-                onPressed: () => previewFilledApplicationForm(context, app),
+                onPressed: () => previewFilledApplicationForm(
+                  context,
+                  app,
+                  wordCopy: wordCopy,
+                ),
                 icon: const Icon(Icons.visibility_outlined, size: 15),
                 label: const Text('View Filled Form'),
                 style: OutlinedButton.styleFrom(
@@ -2257,13 +2281,15 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
                 kind: AsyncButtonKind.outlined,
                 onPressed: () => downloadFilledApplicationForm(context, app),
                 icon: Icons.download_rounded,
-                label: 'Download (.docx)',
+                label: 'Download',
                 busyLabel: 'Downloading…',
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppTheme.slate700,
                   side: const BorderSide(color: AppTheme.slate300),
                 ),
               ),
+              if (wordCopy != null)
+                WordCopyMenu(copy: wordCopy, color: AppTheme.slate700),
             ],
           ),
         ],
@@ -2839,6 +2865,7 @@ class _AdminApplicationCardState extends State<_AdminApplicationCard> {
     storagePath: doc.storagePath,
     storedUrl: doc.downloadUrl,
     bytes: doc.bytes,
+    wordCopy: state.wordCopyForApplicationDocument(app, doc),
   );
 
   /// Generating a document again replaces the copy already on file, so ask

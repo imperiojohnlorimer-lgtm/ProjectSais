@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../documents/document_format.dart';
+import '../documents/pdf/endorsement_summary_pdf.dart';
 import '../models/models.dart';
 
 /// Generates the batch "Endorsement of Student Assistants for Deployment"
 /// letter (the one sent to the VP for Student Affairs and Services listing
-/// every Approved applicant) by filling in the university-provided .docx
-/// template (assets/templates/endorsement_template.docx).
+/// every Approved applicant): a PDF drawn by [EndorsementSummaryPdf], or (the
+/// Head's Word copy) the university-provided .docx template
+/// (assets/templates/endorsement_template.docx) filled in.
 ///
 /// Uses the same template-filling trick as the other document services:
 /// the template's `word/document.xml` contains `{{TOKEN}}` placeholders for
@@ -26,7 +29,36 @@ class EndorsementDocumentService {
 
   Future<ApplicationDocument> generateEndorsement({
     required EndorsementData data,
+    DocumentFormat format = kGeneratedFormat,
   }) async {
+    final vpSurname = data.vpSurname.trim().isNotEmpty
+        ? data.vpSurname.trim()
+        : EndorsementSignatories.surnameOf(data.vpName);
+    final docBytes = format == DocumentFormat.pdf
+        ? await EndorsementSummaryPdf.build(data, vpSurname: vpSurname)
+        : await _wordFile(data, vpSurname);
+
+    final timestamp = DateTime.now()
+        .toUtc()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[^0-9]'), '');
+    return ApplicationDocument(
+      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
+      applicationId: '',
+      requirementName: 'Endorsement Summary',
+      fileName: 'endorsement-summary-$timestamp.${format.extension}',
+      uploadedAt: DateTime.now().toIso8601String(),
+      description:
+          'Batch endorsement of ${data.entries.length} approved Student '
+          'Assistant(s) — ${data.semesterLabel}',
+      fileSize: docBytes.lengthInBytes / (1024 * 1024),
+      bytes: docBytes,
+      storagePath: null,
+      downloadUrl: null,
+    );
+  }
+
+  Future<Uint8List> _wordFile(EndorsementData data, String vpSurname) async {
     final templateBytes = (await rootBundle.load(_templateAssetPath))
         .buffer
         .asUint8List();
@@ -38,35 +70,14 @@ class EndorsementDocumentService {
       '{{EFFECTIVE_PERIOD}}': data.effectivePeriod,
       '{{BATCH_LABEL}}': data.batchLabel,
       '{{VP_NAME}}': data.vpName,
-      '{{VP_SURNAME}}': data.vpSurname.trim().isNotEmpty
-          ? data.vpSurname.trim()
-          : EndorsementSignatories.surnameOf(data.vpName),
+      '{{VP_SURNAME}}': vpSurname,
       '{{CAMPUS_DIRECTOR_NAME}}': data.campusDirectorName,
       '{{HEAD_SWS_NAME}}': data.headSwsName,
       '{{PREPARED_BY_NAME}}': data.preparedByName,
       '{{PREPARED_BY_TITLE}}': data.preparedByTitle,
     };
 
-    final docBytes = _fillTemplate(templateBytes, replacements, data.entries);
-
-    final timestamp = DateTime.now()
-        .toUtc()
-        .toIso8601String()
-        .replaceAll(RegExp(r'[^0-9]'), '');
-    return ApplicationDocument(
-      id: 'doc_${DateTime.now().microsecondsSinceEpoch}',
-      applicationId: '',
-      requirementName: 'Endorsement Summary',
-      fileName: 'endorsement-summary-$timestamp.docx',
-      uploadedAt: DateTime.now().toIso8601String(),
-      description:
-          'Batch endorsement of ${data.entries.length} approved Student '
-          'Assistant(s) — ${data.semesterLabel}',
-      fileSize: docBytes.lengthInBytes / (1024 * 1024),
-      bytes: docBytes,
-      storagePath: null,
-      downloadUrl: null,
-    );
+    return _fillTemplate(templateBytes, replacements, data.entries);
   }
 
   /// Removes Word proofing/bookmark markers and merges consecutive runs

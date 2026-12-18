@@ -3,14 +3,14 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../services/supabase_storage_service.dart';
+import '../theme/app_snackbar.dart';
 import '../theme/app_theme.dart';
 import '../utils/document_kind.dart';
 import '../utils/docx_repair.dart';
+import '../utils/save_file.dart';
 import '../utils/web_document_view.dart';
-import '../utils/web_download_stub.dart'
-    if (dart.library.html) '../utils/web_download.dart'
-    as web_download;
 import 'shared_widgets.dart';
+import 'word_copy_menu.dart';
 
 /// Gets the bytes of the file being previewed. Tests pass their own.
 typedef DocumentBytesLoader = Future<Uint8List> Function();
@@ -19,7 +19,11 @@ typedef DocumentBytesLoader = Future<Uint8List> Function();
 /// downloaded. The file comes from [bytes] when the record carries them, else
 /// from storage ([storagePath], or the path inside an older saved signed link
 /// [storedUrl]). Pictures, PDFs and Word (.docx) files are shown; any other
-/// file says so and offers Download.
+/// file says so and offers Download. On the Android app, which can't draw a
+/// PDF itself, a PDF opens in the phone's own viewer and Download shares it.
+/// [wordCopy], when given, adds the ⋮ menu with "Word copy (for
+/// corrections)" (Head and Admin on the website only; see
+/// `AppState.canUseWordCopies`).
 /// [name] with a file extension the preview can go by: as it is when it
 /// has one, else with the extension of the stored file ([storagePath], or
 /// the path inside [storedUrl]). "Endorsement Letter" kept at
@@ -44,12 +48,14 @@ Future<void> showDocumentPreview(
   String? storagePath,
   String? storedUrl,
   Uint8List? bytes,
+  WordCopy? wordCopy,
   @visibleForTesting DocumentBytesLoader? loader,
 }) {
   return showDialog<void>(
     context: context,
     builder: (_) => DocumentPreviewDialog(
       fileName: fileName,
+      wordCopy: wordCopy,
       loader:
           loader ??
           (bytes != null && bytes.isNotEmpty
@@ -68,10 +74,14 @@ class DocumentPreviewDialog extends StatefulWidget {
   final String fileName;
   final DocumentBytesLoader loader;
 
+  /// A Word copy to offer beside Download, or null for none.
+  final WordCopy? wordCopy;
+
   const DocumentPreviewDialog({
     super.key,
     required this.fileName,
     required this.loader,
+    this.wordCopy,
   });
 
   @override
@@ -131,8 +141,8 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
     }
     final problem = documentProblem(_kind, bytes);
     if (problem != null) return _fail(attempt, problem, retry: false);
-    final needsBrowser =
-        _kind == DocumentKind.pdf || _kind == DocumentKind.docx;
+    // The app opens a PDF in the phone's own viewer instead.
+    final needsBrowser = _kind == DocumentKind.docx;
     setState(
       () => _phase = needsBrowser && !WebDocumentView.isSupported
           ? _Phase.unsupported
@@ -149,10 +159,28 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
     });
   }
 
-  void _download() {
+  Future<void> _download() async {
     final bytes = _bytes;
     if (bytes == null) return;
-    web_download.WebDownloadUtils.downloadBytes(widget.fileName, bytes);
+    try {
+      await saveGeneratedFile(context, fileName: widget.fileName, bytes: bytes);
+    } catch (_) {
+      if (mounted) {
+        AppSnackBar.error(context, 'Could not save ${widget.fileName}.');
+      }
+    }
+  }
+
+  Future<void> _openOnDevice() async {
+    final bytes = _bytes;
+    if (bytes == null) return;
+    try {
+      await openPdfOnDevice(bytes, widget.fileName);
+    } catch (_) {
+      if (mounted) {
+        AppSnackBar.error(context, 'Could not open ${widget.fileName}.');
+      }
+    }
   }
 
   void _openInNewTab() {
@@ -242,6 +270,8 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
                     icon: const Icon(Icons.download_rounded, size: 17),
                     label: const Text('Download'),
                   ),
+          if (widget.wordCopy != null && hasFile)
+            WordCopyMenu(copy: widget.wordCopy!),
           IconButton(
             tooltip: 'Close',
             onPressed: () => Navigator.of(context).maybePop(),
@@ -311,6 +341,22 @@ class _DocumentPreviewDialogState extends State<DocumentPreviewDialog> {
           ),
         );
       case DocumentKind.pdf:
+        if (!WebDocumentView.isSupported) {
+          return _notice(
+            Icons.picture_as_pdf_outlined,
+            'Open the PDF to read it, or Download to save or send it.',
+            actions: [
+              FilledButton.icon(
+                onPressed: _openOnDevice,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.maroon,
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open'),
+              ),
+            ],
+          );
+        }
         return WebDocumentView.pdf(bytes);
       case DocumentKind.docx:
         return Stack(

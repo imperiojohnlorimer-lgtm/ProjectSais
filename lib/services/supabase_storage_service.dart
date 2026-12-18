@@ -294,6 +294,19 @@ class SupabaseStorageService {
     return url;
   }
 
+  /// The content type of a file sent as [fileName], from its extension
+  /// ("contract-ana.pdf" → application/pdf). Throws an [ArgumentError] for a
+  /// name the upload function would refuse, so a made file is never sent
+  /// under a type that doesn't match it.
+  static String contentTypeForFileName(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    final extension = dot < 0 ? '' : fileName.substring(dot + 1).toLowerCase();
+    if (!_allowedExtensions.contains(extension)) {
+      throw ArgumentError.value(fileName, 'fileName', 'has no allowed type');
+    }
+    return contentTypeForExtension(extension);
+  }
+
   static String contentTypeForExtension(String extension) {
     switch (extension.toLowerCase()) {
       case 'pdf':

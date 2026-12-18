@@ -67,3 +67,6 @@ supabase/.branches/
 
 # Rules tests (npm)
 test_rules/node_modules/
+
+# Form comparison output (tool/pdf_forms).
+/tool/pdf_forms/out/
